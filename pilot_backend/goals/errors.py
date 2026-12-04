@@ -19,6 +19,17 @@ class GoalConflict(Exception):
     PHI_SAFE_MESSAGE = True
 
 
+class GoalRevisionDeferred(GoalConflict):
+    """Therapist exception Slice 1 (December safety rule).
+
+    The goal is allocated to an ACTIVE plan whose weekly care has begun and
+    which still governs this or next week. A revision would move the goal's
+    version, and every later adaptive week of that plan would then refuse on
+    the goal-invariant proof — the family would stop receiving home practice
+    until renewal. The change waits for the next plan renewal instead.
+    """
+
+
 class SuccessorActivationPremature(GoalConflict):
     """P0-C renewal. Another active clinician-approved plan can still hold the
     child's current or upcoming week, so a successor may not be activated yet.

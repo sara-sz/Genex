@@ -727,6 +727,9 @@ def test_a_later_goal_revision_does_not_rewrite_the_released_week():
     original_version = goal.current_version_id
 
     ref = GoalRef(GoalKind.CLINICAL, goal.clinical_goal_id)
+    # Slice 1: a revision is refused while the plan's weekly care runs, so the
+    # plan ends first — the path a real revision takes, at renewal.
+    chain.plans.close_plan(chain.principal, outcome.focus_plan_id)
     chain.goals.revise_goal(
         chain.principal, ref,
         text="A revised wording the released week must not adopt.",

@@ -581,6 +581,8 @@ def test_route_table_and_apisurface_cannot_disagree():
         "/pilot/children/{child_id}/bridge-baseline": False,
         "/pilot/children/{child_id}/developmental-start": False,
         "/pilot/monthly-plans/{focus_plan_id}/developmental-placement": False,
+        # Therapist exception Slice 1. Protected; provider-only in the service.
+        "/pilot/developmental-reviews/{movement_id}/resolution": False,
     }
 
 

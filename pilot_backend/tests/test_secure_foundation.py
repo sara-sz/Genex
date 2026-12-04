@@ -1265,11 +1265,22 @@ def test_audit_metadata_allowlist_is_narrow_and_operational():
             "placement_id", "ladder_ref", "starting_node_ref",
             "starting_node_index", "proposed_node_ref", "placement_source",
             "proposal_basis", "baseline_status", "previous_placement_id",
+            # Therapist exception Slice 1 resolution provenance. Opaque ids
+            # (drsl_/dmov_/node1:), 0..4 indexes and closed enums. The review
+            # reason is the RULE's outcome code (e.g. transition_not_enabled),
+            # never a rating, a date, an activity or caregiver text.
+            "resolution_id", "movement_id", "review_reason",
+            "attempted_direction", "resolution_action", "step_before_ref",
+            "step_before_index", "step_after_ref", "step_after_index",
         }, key
     # P0-B2a: the caregiver's answers and the bridge wording never enter audit.
     for clinical_p0b2a in ("answers", "bridge_answers", "wording",
                            "bridge_step", "milestone_text", "age_months"):
         assert clinical_p0b2a not in ALLOWED_METADATA_KEYS, clinical_p0b2a
+    # Slice 1: the movement is the link to evidence; none of it enters audit.
+    for evidence in ("evidence_event_ids", "activity_title",
+                     "note", "caregiver_note", "wording"):
+        assert evidence not in ALLOWED_METADATA_KEYS, evidence
     assert "external_id" not in ALLOWED_METADATA_KEYS
     # The raw auth subject must never become an allowlisted key. The
     # fingerprint exists precisely so there is no reason to add one, and a

@@ -126,6 +126,11 @@ COLLECTIONS: Mapping[str, str] = {
     "bridge_baseline_answers": "pilot_bridge_baseline_answers",
     "developmental_placement": "pilot_developmental_placements",
     "developmental_movement": "pilot_developmental_movements",
+    # Therapist exception Slice 1. The clinician's decision on ONE review
+    # item, keyed by an id derived from the movement it resolves. A sidecar:
+    # the movement itself is never widened or rewritten.
+    "developmental_review_resolution":
+        "pilot_developmental_review_resolutions",
     # 0.4F RTM evidence. An episode and a period are separate collections
     # because they have separate lifetimes: a month ending must not be able
     # to reach an episode row at all.

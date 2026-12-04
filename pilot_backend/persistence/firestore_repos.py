@@ -42,8 +42,10 @@ from ..domain.adaptation_decision import WeeklyAdaptationDecision
 from ..domain.developmental_ladder import (
     BridgeBaselineAnswers,
     DevelopmentalMovement,
+    DevelopmentalReviewResolution,
     DevelopmentalPlacement,
     developmental_movement_id,
+    developmental_review_resolution_id,
     developmental_placement_id,
 )
 from ..domain.parent_clinician_profile_v21 import ClinicianProfileV21
@@ -1395,6 +1397,38 @@ class FirestoreDevelopmentalMovementRepository(_BaseRepo):
     def list_for_child(self, child_id: str) -> List[DevelopmentalMovement]:
         return self._query("child_id", child_id)
 
+    def find(self, movement_id: str) -> Optional[DevelopmentalMovement]:
+        """By its own id (Slice 1: the resolution route's handle)."""
+        try:
+            return self._get(movement_id)
+        except RecordNotFound:
+            return None
+
+
+class FirestoreDevelopmentalReviewResolutionRepository(_BaseRepo):
+    """Slice 1. ONE resolution per review item (id derived from the
+    movement). Create-only: written with its audit event in one transaction,
+    so a replay or a racing identical request collides instead of writing
+    a second row."""
+
+    record_type = "developmental_review_resolution"
+    model = DevelopmentalReviewResolution
+
+    def create(self, resolution: DevelopmentalReviewResolution
+               ) -> DevelopmentalReviewResolution:
+        return self._create(resolution.resolution_id, resolution)
+
+    def find_for_movement(self, movement_id: str
+                          ) -> Optional[DevelopmentalReviewResolution]:
+        try:
+            return self._get(developmental_review_resolution_id(movement_id))
+        except RecordNotFound:
+            return None
+
+    def list_for_placement(self, placement_id: str
+                           ) -> List[DevelopmentalReviewResolution]:
+        return self._query("placement_id", placement_id)
+
 
 class _PeriodScopedRepo(_BaseRepo):
     """Records belonging to exactly one monitoring period."""
@@ -1671,6 +1705,8 @@ class FirestoreRepositories:
             FirestoreDevelopmentalPlacementRepository(store)
         self.developmental_movements = \
             FirestoreDevelopmentalMovementRepository(store)
+        self.developmental_review_resolutions = \
+            FirestoreDevelopmentalReviewResolutionRepository(store)
         self.rtm_episodes = FirestoreRTMEpisodeRepository(store)
         self.rtm_periods = FirestoreRTMPeriodRepository(store)
         self.rtm_technologies = FirestoreRTMTechnologyRepository(store)

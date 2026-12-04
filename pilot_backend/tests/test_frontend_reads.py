@@ -60,6 +60,9 @@ def test_the_wording_comes_from_the_version_not_the_goal(world):
     keep serving the old wording after a revision.
     """
     revised = "Fictional-sentinel-REVISED-9920"
+    # Slice 1: a goal in active weekly care cannot be revised mid-plan, so the
+    # plan ends first — the path a real revision takes, at renewal.
+    world.plans.close_plan(world.principal("hannah"), world.plan_id)
     status, body, _ = post(
         world,
         f"/pilot/goals/clinical/{world.goal['goal_id']}/revisions",

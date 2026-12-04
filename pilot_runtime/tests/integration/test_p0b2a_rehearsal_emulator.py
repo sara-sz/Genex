@@ -708,9 +708,16 @@ def test_p0b2a_accelerated_rehearsal(firestore_client, parent_on_path,
         (p,) = [p for p in v["placements"] if p["focus_plan_id"] == w.plan]
         (item,) = p["review_items"]
         m = review[w.name]
+        # The P0-B2a contract, kept verbatim; Therapist exception Slice 1
+        # adds exactly its eight provider-only read fields on top.
         assert set(item) == {"movement_id", "cycle_id", "current_step_key",
                              "reason", "attempted_direction",
-                             "evidence_event_ids"}, sorted(item)
+                             "evidence_event_ids",
+                             "status", "week", "source_week",
+                             "current_step_wording", "attempted_step_wording",
+                             "evidence", "held_week_count",
+                             "resolution"}, sorted(item)
+        assert item["status"] == "pending" and item["resolution"] is None
         assert item["movement_id"] == m["movement_id"]
         # child = the route's child; plan = the enclosing placement; both are
         # re-checked against the stored movement row.

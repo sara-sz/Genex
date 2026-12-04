@@ -39,10 +39,14 @@ from ..domain.developmental_ladder import (
     BridgeBaselineAnswers,
     DevelopmentalLadder,
     DevelopmentalPlacement,
+    DevelopmentalReviewResolution,
+    Direction,
     LadderError,
     LadderNode,
     MovementOutcome,
+    MovementReason,
     ProposalBasis,
+    ReviewResolutionAction,
     StartReason,
     clinician_review_item,
     developmental_placement_id,
@@ -52,6 +56,7 @@ from ..domain.developmental_ladder import (
 )
 from ..domain.goals import GoalKind, GoalRef, GoalStatus, SuggestionStatus
 from ..domain.monthly_plan import MonthlyPlanState
+from ..domain.observation import current_observations
 from ..domain.roles import ActorRole
 from ..repository.interface import DuplicateRecord
 
@@ -72,6 +77,18 @@ class PlacementRefused(RecalibrationError):
 
 class PlacementStateMismatch(RecalibrationError):
     """A placed plan's movement history is inconsistent. Fail closed."""
+
+
+class ReviewResolutionRefused(RecalibrationError):
+    """A review item cannot be resolved as asked. PHI-safe constant 403."""
+
+
+#: Provider-facing review status. Derived on read, never stored: an item on a
+#: plan that a renewal closed reads as `closed_by_plan_renewal` without any
+#: migration write.
+REVIEW_PENDING = "pending"
+REVIEW_RESOLVED = "resolved"
+REVIEW_CLOSED_BY_RENEWAL = "closed_by_plan_renewal"
 
 
 #: Clinician-facing wording for each baseline status / reason. Plain words:
@@ -283,7 +300,7 @@ class DevelopmentalRecalibrationService:
                 "current_step_key": current.step_key,
                 "source": placement.source.value,
                 "notes": self._review_notes(placement),
-                "review_items": self._review_items(placement)})
+                "review_items": self._review_items(placement, plan)})
         return {
             "steps": [self._step(n) for n in ladder.nodes],
             "automatic_moves": [
@@ -315,15 +332,35 @@ class DevelopmentalRecalibrationService:
                               "note": _REVIEW_TEXT[m.reason.value]})
         return sorted(notes, key=lambda n: n["week_starts_on"])
 
-    def _review_items(self, placement) -> List[Dict[str, Any]]:
-        """Provider-only structured review items (no free text, no family)."""
+    def _review_items(self, placement, plan) -> List[Dict[str, Any]]:
+        """Provider-only structured review items (no free text, no family).
+
+        The first six keys are the P0-B2a contract, kept for compatibility.
+        Slice 1 adds what Therapist Dev needs to render an item without
+        reconstructing clinical meaning: a derived status, week dates, step
+        wording, the evidence summary and the resolution. Internal ids stay
+        machine-readable here; Therapist Dev never displays them.
+        """
         ladder = self._require_ladder()
+        cycles = {c.cycle_id: c for c in self._repos.weekly_cycles.list_for_plan(
+            placement.focus_plan_id)}
+        seq = lambda cycle_id: getattr(cycles.get(cycle_id),  # noqa: E731
+                                       "sequence_in_month", 0)
+        movements = sorted(
+            self._repos.developmental_movements.list_for_placement(
+                placement.placement_id), key=lambda m: seq(m.to_cycle_id))
+        held = [m for m in movements
+                if m.reason is MovementReason.AWAITING_CLINICIAN_REVIEW]
         items = []
-        for m in self._repos.developmental_movements.list_for_placement(
-                placement.placement_id):
+        for m in movements:
             item = clinician_review_item(m, ladder)
             if item is None:
                 continue
+            resolution = self._repos.developmental_review_resolutions \
+                .find_for_movement(m.movement_id)
+            status = self._review_status(plan, resolution)
+            target = (ladder.neighbour(m.node_before_ref, Direction(m.direction))
+                      if m.direction else None)
             items.append({
                 "movement_id": item.movement_id,
                 "cycle_id": item.to_cycle_id,
@@ -331,8 +368,177 @@ class DevelopmentalRecalibrationService:
                 "reason": item.reason.value,
                 "attempted_direction": item.attempted_direction or None,
                 "evidence_event_ids": list(item.evidence_event_ids),
+                # -- Slice 1 -----------------------------------------------
+                "status": status,
+                "week": self._dates(cycles.get(m.to_cycle_id)),
+                "source_week": self._dates(cycles.get(m.from_cycle_id)),
+                "current_step_wording": item.current_step_wording,
+                "attempted_step_wording": target.wording if target else None,
+                "evidence": self._evidence_summary(m),
+                # Weeks Genex has held at this step since, while pending.
+                "held_week_count": (
+                    sum(1 for h in held
+                        if seq(h.to_cycle_id) > seq(m.to_cycle_id))
+                    if status == REVIEW_PENDING else 0),
+                "resolution": self._resolution_payload(resolution),
             })
         return items
+
+    @staticmethod
+    def _review_status(plan, resolution) -> str:
+        if resolution is not None:
+            return REVIEW_RESOLVED
+        if plan.state is not MonthlyPlanState.ACTIVE:
+            return REVIEW_CLOSED_BY_RENEWAL
+        return REVIEW_PENDING
+
+    @staticmethod
+    def _dates(cycle) -> Optional[Dict[str, str]]:
+        if cycle is None:
+            return None
+        return {"starts_on": cycle.starts_on, "ends_on": cycle.ends_on}
+
+    def _evidence_summary(self, movement) -> List[Dict[str, Any]]:
+        """What the family reported, as categories only.
+
+        Built from the movement's OWN evidence ids, so it shows exactly what
+        the rule used. Each row is flagged when the family later corrected it,
+        so a superseded rating is never presented as current. No free text:
+        the Pilot stores only a reference to any note, and it is not read.
+        """
+        events = self._repos.observation_events.list_for_cycle(
+            movement.from_cycle_id)
+        by_id = {e.event_id: e for e in events}
+        current = {e.event_id for e in current_observations(tuple(events))}
+        snapshots = self._repos.weekly_plan_snapshots.list_for_cycle(
+            movement.from_cycle_id)
+        titles = {}
+        if snapshots:
+            for a in snapshots[0].document().get("activities") or ():
+                content = a.get("content") or {}
+                titles[str(a.get("activity_instance_ref", ""))] = \
+                    content.get("title")
+        rows = []
+        for event_id in movement.evidence_event_ids:
+            e = by_id.get(event_id)
+            if e is None:
+                continue
+            rows.append({
+                "local_date": e.local_date,
+                "activity_title": titles.get(e.activity_instance_ref) or None,
+                "attempt": e.attempt_outcome.value,
+                "difficulty": e.difficulty.value if e.difficulty else None,
+                "enjoyment": e.enjoyment.value if e.enjoyment else None,
+                "corrected_later": event_id not in current,
+            })
+        return sorted(rows, key=lambda r: (r["local_date"],
+                                           r["activity_title"] or ""))
+
+    def _resolution_payload(self, resolution) -> Optional[Dict[str, Any]]:
+        if resolution is None:
+            return None
+        name = None
+        try:
+            name = self._repos.providers.get_by_id(
+                resolution.resolved_by_actor_id).display_name
+        except Exception:  # noqa: BLE001 - a missing name never hides it
+            name = None
+        return {"action": resolution.action.value,
+                "resolved_at": resolution.resolved_at.isoformat(),
+                "resolved_by_display_name": name}
+
+    # -- Slice 1: the pending-review hold and the resolution ----------------
+
+    def review_pending(self, placement, before_sequence: int, *,
+                       as_of=None) -> bool:
+        """Is any review item of an EARLIER week of this plan unresolved?
+
+        `as_of` (a resumed release): a resolution saved AFTER the in-progress
+        week was created does not count, so a retry decides the hold exactly
+        as the interrupted attempt did and verifies its stored records.
+        """
+        cycles = {c.cycle_id: c for c in self._repos.weekly_cycles.list_for_plan(
+            placement.focus_plan_id)}
+        for m in self._repos.developmental_movements.list_for_placement(
+                placement.placement_id):
+            if m.outcome is not MovementOutcome.REQUIRES_CLINICIAN_REVIEW:
+                continue
+            cycle = cycles.get(m.to_cycle_id)
+            if cycle is None or cycle.sequence_in_month >= before_sequence:
+                continue
+            resolution = self._repos.developmental_review_resolutions \
+                .find_for_movement(m.movement_id)
+            if resolution is None or (as_of is not None
+                                      and resolution.resolved_at > as_of):
+                return True
+        return False
+
+    def resolve_review(self, principal, movement_id: str, action: str, *,
+                       request_id: str = "") -> DevelopmentalReviewResolution:
+        """The managing clinician decides ONE review item.
+
+        Create-only on an id derived from the movement, with its audit event in
+        the same transaction: an identical replay (or racing identical
+        request) returns the stored resolution; a different decision for an
+        already-resolved item is refused, never overwritten. Nothing here
+        changes the plan's step, its goal or any released week.
+        """
+        try:
+            act = ReviewResolutionAction(action)
+        except ValueError:
+            raise ReviewResolutionRefused("unknown resolution action") from None
+        self._require_ladder()
+        movement = (self._repos.developmental_movements.find(movement_id)
+                    if (movement_id or "").startswith("dmov_") else None)
+        if movement is None:
+            raise ReviewResolutionRefused("no such review item")
+        self._require_provider(principal, movement.child_id)
+        if movement.outcome is not MovementOutcome.REQUIRES_CLINICIAN_REVIEW:
+            raise ReviewResolutionRefused("that week needs no review")
+        placement = self._repos.developmental_placements.find_for_plan(
+            movement.focus_plan_id)
+        if placement is None or placement.placement_id != movement.placement_id:
+            raise ReviewResolutionRefused("the review item has no placement")
+
+        existing = self._repos.developmental_review_resolutions \
+            .find_for_movement(movement.movement_id)
+        if existing is not None:
+            if existing.action is act:
+                return existing
+            raise ReviewResolutionRefused("this item is already resolved")
+        plan = self._plans.get_plan(principal, movement.focus_plan_id)
+        if plan.state is not MonthlyPlanState.ACTIVE:
+            raise ReviewResolutionRefused(
+                "the plan was renewed; this item is closed")
+
+        current = self.current_node(placement, None)
+        resolution = DevelopmentalReviewResolution.keep_current_step(
+            movement, current, actor_id=principal.application_id,
+            now=self._now())
+        event = review_resolution_audit_event(resolution, principal,
+                                              request_id=request_id)
+
+        def _write(store):
+            # Resolution AND its audit event, atomically, with NO read inside
+            # the transaction — the placement's pattern. Both ids derive from
+            # the movement, so exactly one commit can win.
+            tx = type(self._repos)(store)
+            tx.developmental_review_resolutions.create(resolution)
+            tx.audit_events.append(event)
+
+        try:
+            self._repos.store.run_in_transaction(_write)
+            return resolution
+        except Exception:  # noqa: BLE001 - resolved by reading the outcome
+            raced = self._repos.developmental_review_resolutions \
+                .find_for_movement(movement.movement_id)
+            if raced is None:
+                raise ReviewResolutionRefused(
+                    "the decision could not be saved; try again") from None
+            if raced.action is act:
+                return raced
+            raise ReviewResolutionRefused(
+                "this item is already resolved") from None
 
     def _previous_placement(self, child_id: str, *, excluding_plan_id: str):
         """The child's most recent placement on ANOTHER plan, or None."""
@@ -529,8 +735,56 @@ def placement_audit_event(placement: DevelopmentalPlacement, principal):
         placement.placement_id))
 
 
+def review_resolution_audit_event_id(resolution_id: str) -> str:
+    import hashlib  # noqa: WPS433
+    digest = hashlib.sha256(
+        f"developmental_review_resolution_audit|{resolution_id}".encode(
+            "utf-8"))
+    return f"audt_{digest.hexdigest()[:32]}"
+
+
+def review_resolution_audit_event(resolution: DevelopmentalReviewResolution,
+                                  principal, *, request_id: str = ""):
+    """The ONE audit event for a review resolution. Opaque provenance only."""
+    from dataclasses import replace  # noqa: WPS433
+
+    from ..audit.events import AuditAction, AuditEvent, AuditResult  # noqa
+
+    event = AuditEvent.build(
+        AuditAction.DEVELOPMENTAL_REVIEW_RESOLVED, AuditResult.SUCCESS,
+        "developmental_review_resolution",
+        resource_id=resolution.resolution_id, child_id=resolution.child_id,
+        actor_application_id=principal.application_id,
+        actor_auth_subject=getattr(principal, "auth_subject", None),
+        actor_role=principal.role, request_id=request_id,
+        metadata={
+            "resolution_id": resolution.resolution_id,
+            "movement_id": resolution.movement_id,
+            "placement_id": resolution.placement_id,
+            "focus_plan_id": resolution.focus_plan_id,
+            "cycle_id": resolution.to_cycle_id,
+            "review_reason": resolution.review_reason.value,
+            "attempted_direction": resolution.attempted_direction,
+            "resolution_action": resolution.action.value,
+            "step_before_ref": resolution.step_before_ref,
+            "step_before_index": resolution.step_before_index,
+            "step_after_ref": resolution.step_after_ref,
+            "step_after_index": resolution.step_after_index,
+            "rule_version": resolution.rule_version,
+        },
+        now=resolution.resolved_at)
+    return replace(event, event_id=review_resolution_audit_event_id(
+        resolution.resolution_id))
+
+
 __all__ = [
     "DevelopmentalRecalibrationService",
+    "REVIEW_CLOSED_BY_RENEWAL",
+    "REVIEW_PENDING",
+    "REVIEW_RESOLVED",
+    "ReviewResolutionRefused",
+    "review_resolution_audit_event",
+    "review_resolution_audit_event_id",
     "placement_audit_event",
     "placement_audit_event_id",
     "LadderNotApplicable",

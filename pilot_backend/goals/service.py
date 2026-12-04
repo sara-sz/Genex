@@ -75,7 +75,12 @@ from ..domain.suggestion_generation import (
 from ..domain.roles import ActorRole
 from ..persistence.document_store import DocumentStoreError
 from ..repository.interface import DuplicateRecord, RecordNotFound
-from .errors import GoalAuthorizationError, GoalConflict, GoalValidationError
+from .errors import (
+    GoalAuthorizationError,
+    GoalConflict,
+    GoalRevisionDeferred,
+    GoalValidationError,
+)
 
 
 def _default_repos_factory(store):
@@ -903,6 +908,11 @@ class GoalService:
         goal = self._authorize_for_ref(principal, ref)
         if not goal.is_active:
             raise GoalConflict("a closed goal cannot be revised")
+        if self._weekly_care_in_progress(ref, goal.child_id):
+            # Before ANY write: no version, no pointer move, no audit success.
+            raise GoalRevisionDeferred(
+                "this goal is in active weekly care; changes take effect at "
+                "the next plan renewal")
 
         try:
             previous = self._repos.goal_versions.get_by_id(goal.current_version_id)
@@ -925,6 +935,48 @@ class GoalService:
                     edit_type=edit_type.value,
                     record_version=version.version_number)
         return version
+
+    def _weekly_care_in_progress(self, ref: GoalRef, child_id: str) -> bool:
+        """Would revising `ref` now stall a plan's weekly care?
+
+        True iff an ACTIVE plan allocates this goal, has released at least one
+        week, and can still hold today's or next week — the SAME governance
+        rule the release uses (and that keeps a successor from activating), so
+        the refusal lasts exactly as long as the incumbent can still release.
+        Once renewal is due, the incumbent no longer governs and the revision
+        is allowed again, for the successor to snapshot at activation. An
+        ambiguous state fails closed (treated as in progress).
+        """
+        from ..domain.monthly_plan import MonthlyPlanState  # noqa: WPS433
+        from ..integration.governing_plan import (  # noqa: WPS433
+            GovernanceOutcome,
+            GoverningPlanAmbiguous,
+            resolve_governance,
+        )
+
+        for plan in self._repos.focus_plans.list_for_child(child_id):
+            if plan.state is not MonthlyPlanState.ACTIVE:
+                continue
+            allocated = any(
+                a.goal_kind is ref.kind and a.goal_id == ref.goal_id
+                for a in self._repos.goal_allocations.list_for_plan(
+                    plan.focus_plan_id))
+            if not allocated:
+                continue
+            cycles = tuple(self._repos.weekly_cycles.list_for_plan(
+                plan.focus_plan_id))
+            if not any(c.is_released for c in cycles):
+                continue  # weekly care has not begun
+            try:
+                governance = resolve_governance(
+                    plans=[plan], cycles_by_plan={plan.focus_plan_id: cycles},
+                    now=self._stamp())
+            except GoverningPlanAmbiguous:
+                return True
+            if governance.outcome in (GovernanceOutcome.COVERED,
+                                      GovernanceOutcome.NEXT_WEEK):
+                return True
+        return False
 
     def set_goal_status(self, principal, ref: GoalRef, status: GoalStatus, *,
                         request_id: str = "") -> ApprovedGoal:

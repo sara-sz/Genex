@@ -72,9 +72,17 @@ LADDER_HASH_TAG = "genex-ladder-envelope-v1"
 #: Recorded on every placement and movement. A new rule is a new version.
 P0B2A_RULE_VERSION = "developmental-recalibration-rules-2026.11-p0b2a"
 
+#: Therapist exception Slice 1. Recorded on every review resolution. It is NOT
+#: folded into `P0B2A_RULE_VERSION`: every stored placement and movement
+#: validates against that constant, so bumping it would make live records
+#: undecodable. The pending-review hold is identified by its own movement
+#: reason (`awaiting_clinician_review`) instead.
+REVIEW_RESOLUTION_RULE_VERSION = "developmental-review-resolution-2026.12-s1"
+
 BRIDGE_BASELINE_PREFIX = "bbas"
 DEVELOPMENTAL_PLACEMENT_PREFIX = "dplc"
 DEVELOPMENTAL_MOVEMENT_PREFIX = "dmov"
+DEVELOPMENTAL_REVIEW_RESOLUTION_PREFIX = "drsl"
 
 #: The baseline prompt, shown with each bridge's own workbook wording.
 BASELINE_PROMPT = "Right now, does this describe your child?"
@@ -373,18 +381,25 @@ class MovementReason(str, Enum):
     TRANSITION_NOT_ENABLED = "transition_not_enabled"
     OUTSIDE_ENVELOPE = "outside_envelope"
     EVIDENCE_ALREADY_USED = "evidence_already_used"
+    #: Slice 1 hold. The week's evidence WOULD have moved the step, but an
+    #: earlier clinician review item on the same plan is still pending, so
+    #: Genex stays at the current step instead of moving silently past it.
+    AWAITING_CLINICIAN_REVIEW = "awaiting_clinician_review"
 
+
+#: The reasons that make a movement a clinician review item.
+REVIEW_REASONS = frozenset({
+    MovementReason.WASNT_READY, MovementReason.CONFLICTING_SIGNALS,
+    MovementReason.TRANSITION_NOT_ENABLED, MovementReason.OUTSIDE_ENVELOPE,
+    MovementReason.EVIDENCE_ALREADY_USED})
 
 _OUTCOME_REASONS = {
     MovementOutcome.MOVED: frozenset({MovementReason.REPEATED_TOO_EASY,
                                       MovementReason.REPEATED_TOO_HARD}),
     MovementOutcome.NO_MOVE: frozenset({
-        MovementReason.NO_TRIGGER, MovementReason.DISENGAGEMENT_SAME_NODE}),
-    MovementOutcome.REQUIRES_CLINICIAN_REVIEW: frozenset({
-        MovementReason.WASNT_READY, MovementReason.CONFLICTING_SIGNALS,
-        MovementReason.TRANSITION_NOT_ENABLED,
-        MovementReason.OUTSIDE_ENVELOPE,
-        MovementReason.EVIDENCE_ALREADY_USED}),
+        MovementReason.NO_TRIGGER, MovementReason.DISENGAGEMENT_SAME_NODE,
+        MovementReason.AWAITING_CLINICIAN_REVIEW}),
+    MovementOutcome.REQUIRES_CLINICIAN_REVIEW: REVIEW_REASONS,
 }
 
 
@@ -412,9 +427,18 @@ def _pairs(decisions: Iterable[ActivityAdaptationDecision]) -> Tuple[
 
 def evaluate_movement(ladder: DevelopmentalLadder, current_ref: str,
                       decisions: Sequence[ActivityAdaptationDecision], *,
-                      consumed_event_ids: Iterable[str] = ()
+                      consumed_event_ids: Iterable[str] = (),
+                      review_pending: bool = False
                       ) -> MovementEvaluation:
     """P0-B1 decisions for last week -> at most ONE adjacent step.
+
+    `review_pending` (Slice 1): an earlier clinician review item on this plan
+    is unresolved. Then a week that WOULD move stays at the current step with
+    reason `awaiting_clinician_review` — nothing else changes: an exception
+    is still recorded as its own review item, and a week with no trigger is
+    still `no_trigger`. The held week's would-be evidence is recorded on its
+    NO_MOVE row for provenance but is never consumed, because only MOVED rows
+    consume evidence.
 
     The evidence threshold is P0-B1's, unchanged and not re-implemented: a
     NOT_YET_SUPPORTED decision exists only for the last two CURRENT
@@ -465,6 +489,11 @@ def evaluate_movement(ladder: DevelopmentalLadder, current_ref: str,
                     direction.value)
     if not ladder.is_enabled(current_ref, target.node_ref):
         return stay(review, MovementReason.TRANSITION_NOT_ENABLED, triggers,
+                    direction.value)
+    if review_pending:
+        # The ONLY place the hold acts: a move that would otherwise happen.
+        return stay(MovementOutcome.NO_MOVE,
+                    MovementReason.AWAITING_CLINICIAN_REVIEW, triggers,
                     direction.value)
     return MovementEvaluation(MovementOutcome.MOVED, reason, direction.value,
                               current_ref, target.node_ref, evidence,
@@ -748,6 +777,100 @@ def clinician_review_item(movement: DevelopmentalMovement,
         trigger_activity_refs=movement.trigger_activity_refs)
 
 
+# ---------------------------------------------------------------------------
+# Clinician review resolution (Therapist exception Slice 1)
+# ---------------------------------------------------------------------------
+
+
+class ReviewResolutionAction(str, Enum):
+    """What the clinician decided about ONE review item. Closed set.
+
+    Slice 1 has exactly one action. `adjust_step` is deliberately absent: a
+    mid-plan step change would alter `current_node`, which every adaptive
+    release folds over; the step changes at the next plan renewal instead.
+    """
+
+    KEEP_CURRENT_STEP = "keep_current_step"
+
+
+def developmental_review_resolution_id(movement_id: str) -> str:
+    """One resolution per review item, ever (create-only on a derived id)."""
+    return _derived(DEVELOPMENTAL_REVIEW_RESOLUTION_PREFIX, movement_id)
+
+
+@dataclass(frozen=True)
+class DevelopmentalReviewResolution:
+    """The clinician's decision on ONE review item. Immutable, create-only.
+
+    A SIDECAR, never a field on the movement: the codec refuses key-set
+    mismatches, so widening `DevelopmentalMovement` would make every stored
+    movement undecodable. No free text — the clinical narrative, if any,
+    belongs in RTM documentation.
+
+    `step_before_*` is the plan's current step when the clinician resolved
+    (the fold over every movement so far). For `keep_current_step` the
+    `step_after_*` fields equal the `step_before_*` ones: a kept step is
+    recorded explicitly as the same step, never as an empty "no change", so a
+    reader can never mistake a resolution for a developmental move.
+    """
+
+    resolution_id: str
+    movement_id: str
+    child_id: str
+    focus_plan_id: str
+    placement_id: str
+    to_cycle_id: str
+    review_reason: MovementReason
+    attempted_direction: str            # "up" | "down" | ""
+    action: ReviewResolutionAction
+    step_before_ref: str
+    step_before_index: int
+    step_after_ref: str
+    step_after_index: int
+    resolved_by_actor_id: str
+    resolved_at: datetime = field(default_factory=utc_now)
+    rule_version: str = REVIEW_RESOLUTION_RULE_VERSION
+    schema_version: str = SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if self.resolution_id != developmental_review_resolution_id(
+                self.movement_id):
+            raise LadderError("resolution id must derive from its review item")
+        if self.review_reason not in REVIEW_REASONS:
+            raise LadderError("only a clinician review item can be resolved")
+        if self.attempted_direction not in ("up", "down", ""):
+            raise LadderError("unexpected attempted direction")
+        if self.rule_version != REVIEW_RESOLUTION_RULE_VERSION:
+            raise LadderError("unexpected review resolution rule version")
+        if not (self.resolved_by_actor_id or "").strip():
+            raise LadderError("a resolution names its clinician")
+        if self.action is ReviewResolutionAction.KEEP_CURRENT_STEP and (
+                self.step_after_ref != self.step_before_ref
+                or self.step_after_index != self.step_before_index):
+            raise LadderError("keeping the current step cannot change it")
+
+    @staticmethod
+    def keep_current_step(movement: DevelopmentalMovement,
+                          current: LadderNode, *, actor_id: str,
+                          now: Optional[datetime] = None
+                          ) -> "DevelopmentalReviewResolution":
+        if movement.outcome is not MovementOutcome.REQUIRES_CLINICIAN_REVIEW:
+            raise LadderError("only a clinician review item can be resolved")
+        return DevelopmentalReviewResolution(
+            resolution_id=developmental_review_resolution_id(
+                movement.movement_id),
+            movement_id=movement.movement_id, child_id=movement.child_id,
+            focus_plan_id=movement.focus_plan_id,
+            placement_id=movement.placement_id,
+            to_cycle_id=movement.to_cycle_id,
+            review_reason=movement.reason,
+            attempted_direction=movement.direction,
+            action=ReviewResolutionAction.KEEP_CURRENT_STEP,
+            step_before_ref=current.node_ref, step_before_index=current.index,
+            step_after_ref=current.node_ref, step_after_index=current.index,
+            resolved_by_actor_id=actor_id, resolved_at=now or utc_now())
+
+
 def ladder_from_artifact(body: Mapping) -> DevelopmentalLadder:
     """Build (and so fully validate) a ladder from an artifact body."""
     try:
@@ -779,6 +902,11 @@ __all__ = [
     "BASELINE_PROMPT",
     "BaselineStatus",
     "ClinicianReviewItem",
+    "DevelopmentalReviewResolution",
+    "REVIEW_REASONS",
+    "REVIEW_RESOLUTION_RULE_VERSION",
+    "ReviewResolutionAction",
+    "developmental_review_resolution_id",
     "PlacementProposal",
     "ProposalBasis",
     "clinician_review_item",

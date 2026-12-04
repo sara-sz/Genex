@@ -669,9 +669,16 @@ class WeekOneReleaseService:
                 consumed = self._recal.consumed_evidence(
                     placement, excluding_cycle_id=(existing.cycle_id
                                                    if existing else ""))
+                # Slice 1 hold: an unresolved review item of an EARLIER week
+                # stops any automatic step move; the week still releases at
+                # the current step. A resumed week decides the hold as of its
+                # own creation, so the retry matches the interrupted attempt.
+                pending = self._recal.review_pending(
+                    placement, sequence,
+                    as_of=existing.created_at if existing else None)
                 evaluation = evaluate_movement(
                     self._ladder, current.node_ref, policy.decisions,
-                    consumed_event_ids=consumed)
+                    consumed_event_ids=consumed, review_pending=pending)
             except (RecalibrationError, LadderError) as exc:
                 raise AdaptiveWeekStateMismatch(str(exc)) from exc
             node = self._ladder.node(evaluation.node_after_ref)

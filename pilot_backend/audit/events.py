@@ -171,6 +171,11 @@ class AuditAction(str, Enum):
     # transaction as the immutable placement, under an id derived from it.
     DEVELOPMENTAL_PLACEMENT_CONFIRMED = "developmental_placement_confirmed"
 
+    # Therapist exception Slice 1. The managing clinician resolving ONE
+    # developmental review item. Written exactly once, in the SAME
+    # transaction as the immutable resolution, under an id derived from it.
+    DEVELOPMENTAL_REVIEW_RESOLVED = "developmental_review_resolved"
+
 
 class AuditResult(str, Enum):
     SUCCESS = "success"
@@ -328,6 +333,18 @@ ALLOWED_METADATA_KEYS = frozenset({
     "proposal_basis",         # baseline | previous_plan
     "baseline_status",        # consistent | needs_clinician_confirmation | absent
     "previous_placement_id",  # opaque dplc_ id, or empty
+    # Therapist exception Slice 1 resolution provenance. Opaque ids, small
+    # integers and closed enums ONLY. No caregiver text, no observation
+    # content: the movement id is the link to the evidence.
+    "resolution_id",          # opaque drsl_ id
+    "movement_id",            # opaque dmov_ id
+    "review_reason",          # wasnt_ready | conflicting_signals | ...
+    "attempted_direction",    # up | down | empty
+    "resolution_action",      # keep_current_step
+    "step_before_ref",        # opaque node1: id
+    "step_before_index",      # 0..4
+    "step_after_ref",         # opaque node1: id
+    "step_after_index",       # 0..4
 })
 
 _MAX_METADATA_VALUE_LENGTH = 64

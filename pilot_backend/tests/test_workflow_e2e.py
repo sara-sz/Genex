@@ -385,15 +385,19 @@ def test_the_whole_hannah_workflow_over_http(world):
     assert w.goal["is_rtm_eligible"] is True
     assert w.goal["current_version_id"], "blocker 3: goal must name a version"
 
-    # --- 3. the clinician modifies the wording; v1 is NOT rewritten -----
+    # --- 3. a MID-PLAN revision waits for renewal; v1 is NOT rewritten --
+    # Therapist exception Slice 1 (December safety rule): the goal is in an
+    # ACTIVE plan whose weekly care has begun, so a revision would stall every
+    # later adaptive week. It is refused with the constant 403 and NOTHING is
+    # written. (Revision after the plan ends is covered by
+    # test_frontend_reads and test_week_one_release.)
     revised = post(w, f"/pilot/goals/clinical/{w.goal['goal_id']}/revisions",
                    "hannah", {"text": "Fictional revised target",
                               "edit_type": "modified",
                               "reason": "Fictional revision rationale"})
-    assert revised[0] == 200, revised
-    assert revised[1]["version_number"] == 2
+    assert revised[0] == 403, revised
     chain = w.repos.goal_versions.list_chain(w.goal["goal_id"])
-    assert [v.version_number for v in chain] == [1, 2]
+    assert [v.version_number for v in chain] == [1]
     assert chain[0].text == SENTINEL_TEXT, "version 1 was rewritten"
 
     # --- 4. the family reads the active month and its allocation --------

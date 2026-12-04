@@ -222,6 +222,10 @@ CHILD_BRIDGE_BASELINE_ROUTE = "/pilot/children/{child_id}/bridge-baseline"
 CHILD_DEVELOPMENTAL_START_ROUTE = "/pilot/children/{child_id}/developmental-start"
 PLAN_DEVELOPMENTAL_PLACEMENT_ROUTE = (
     "/pilot/monthly-plans/{focus_plan_id}/developmental-placement")
+#: Therapist exception Slice 1. The managing clinician resolves ONE
+#: developmental review item. Provider-only; a caregiver is refused.
+DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE = (
+    "/pilot/developmental-reviews/{movement_id}/resolution")
 
 #: (method, template, is_public). Explicit; no prefix matching anywhere.
 ROUTE_TABLE: Tuple[Tuple[str, str, bool], ...] = (
@@ -264,6 +268,7 @@ ROUTE_TABLE: Tuple[Tuple[str, str, bool], ...] = (
     ("POST", CHILD_BRIDGE_BASELINE_ROUTE, False),
     ("GET", CHILD_DEVELOPMENTAL_START_ROUTE, False),
     ("POST", PLAN_DEVELOPMENTAL_PLACEMENT_ROUTE, False),
+    ("POST", DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE, False),
 )
 
 _STATUS_TEXT = {
@@ -1077,6 +1082,8 @@ class PilotWSGIApplication:
                  CHILD_DEVELOPMENTAL_START_ROUTE, ("GET",)),
                 ("monthly-plans", "developmental-placement",
                  PLAN_DEVELOPMENTAL_PLACEMENT_ROUTE, ("POST",)),
+                ("developmental-reviews", "resolution",
+                 DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE, ("POST",)),
         ):
             resource = _match_resource_subroute(path, collection, tail)
             if resource is None:
@@ -1684,6 +1691,22 @@ class PilotWSGIApplication:
         if route == CHILD_DEVELOPMENTAL_START_ROUTE:
             return {"developmental_start": self._recalibration_service(
                 goals, plans, weekly).start_view(principal, resource)}
+
+        if route == DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE:
+            # Slice 1. Exactly `{"action": ...}`; any other field refuses.
+            # The response is provider-facing and carries no evidence.
+            body = read_json_body(environ, allowed=["action"],
+                                  required=["action"])
+            resolution = self._recalibration_service(
+                goals, plans, weekly).resolve_review(
+                    principal, resource, opt_str(body, "action"),
+                    request_id=request_id)
+            return {"resolution": {
+                "movement_id": resolution.movement_id,
+                "status": "resolved",
+                "action": resolution.action.value,
+                "resolved_at": resolution.resolved_at.isoformat(),
+            }}
 
         if route == PLAN_DEVELOPMENTAL_PLACEMENT_ROUTE:
             body = read_json_body(environ, allowed=["step_key"],
