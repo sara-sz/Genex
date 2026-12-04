@@ -269,6 +269,70 @@ def test_resolving_resumes_automatic_movement(monkeypatch):
     assert not set(held.evidence_event_ids) & set(m.evidence_event_ids)
 
 
+W5 = "2026-12-14"
+
+
+@pytest.mark.parametrize("first", ["A", "B"], ids=["older-first", "newer-first"])
+def test_automatic_movement_needs_zero_pending_items_on_the_plan(monkeypatch,
+                                                                  first):
+    """INVARIANT: automatic developmental movement is allowed only when there
+    are ZERO pending review items on the active plan. Resolving one of two
+    is not enough; each week's evidence is its own and is never reused.
+
+    TEST-TIME SETTING: the founder's sequence needs FIVE weekly releases in
+    ONE plan (Week 1, A, B, held, move) and a real 28-day clinical period
+    holds at most four. The period is lengthened to 35 days for THIS test
+    only, before the plan is activated; the hold rule does not read the
+    period at all, so the invariant proven here is the production one."""
+    from pilot_backend.domain import clinical_period
+    monkeypatch.setattr(clinical_period, "CLINICAL_PERIOD_DAYS", 35)
+    r = _pending_world(monkeypatch)                     # W2 -> item A pending
+    a = r.item
+    r.twice(r.w2, days=(W2, "2026-11-25"), **NOT_READY)
+    w3 = r.release(W3)                                  # item B, while A pending
+    b = r.movement(w3)
+    assert b.outcome is MovementOutcome.REQUIRES_CLINICIAN_REVIEW
+    assert [i["status"] for i in _items(r)] == ["pending", "pending"]
+
+    # Resolve ONLY one of them — the older (founder's order) or the newer.
+    done, left = (a, b) if first == "A" else (b, a)
+    r.recal.resolve_review(r.provider, done.movement_id, "keep_current_step")
+    by_id = {i["movement_id"]: i["status"] for i in _items(r)}
+    assert by_id == {done.movement_id: "resolved", left.movement_id: "pending"}
+
+    # Clean evidence that would ordinarily move B2 -> B3 (an enabled move).
+    r.twice(w3, days=(W3, "2026-12-01"), **TOO_EASY)
+    w4 = r.release(W4)
+    held = r.movement(w4)
+    assert held.outcome is MovementOutcome.NO_MOVE
+    assert held.reason is MovementReason.AWAITING_CLINICIAN_REVIEW
+    assert held.node_before_index == held.node_after_index == 2
+    assert r.recal.current_node(r.placement, None).step_key == "step_3"
+    assert w4.created is True and w4.released_at, "weekly release continues"
+    assert r.placed(w4) <= pool("step_3")
+    by_id = {i["movement_id"]: i for i in _items(r)}
+    assert by_id[left.movement_id]["status"] == "pending"
+    assert by_id[left.movement_id]["held_week_count"] >= 1
+
+    # Resolve the other one: now ZERO pending.
+    r.recal.resolve_review(r.provider, left.movement_id, "keep_current_step")
+    assert {i["status"] for i in _items(r)} == {"resolved"}
+
+    # A LATER week with NEW valid evidence moves exactly one adjacent step.
+    r.twice(w4, days=(W4, "2026-12-08"), **TOO_EASY)
+    w5 = r.release(W5)
+    moved = r.movement(w5)
+    assert moved.outcome is MovementOutcome.MOVED
+    assert (moved.node_before_index, moved.node_after_index) == (2, 3)
+    assert r.placed(w5) <= pool("step_4")
+    # Only W4's own observations; nothing from the held week was reused.
+    assert not set(moved.evidence_event_ids) & set(held.evidence_event_ids)
+    w4_events = {e.event_id for e in r.repos.observation_events.list_for_cycle(
+        w4.cycle_id)}
+    assert set(moved.evidence_event_ids) <= w4_events
+    assert len([d for d in r.movement_docs() if d["outcome"] == "moved"]) == 1
+
+
 def test_resolving_a_directional_item_never_takes_that_direction(monkeypatch):
     """`keep_current_step` on an item that POINTED somewhere (here: too hard at
     Bridge 2, pointing down to a step that is not automatic) keeps the step —
