@@ -89,6 +89,8 @@ CLINICAL_ACTION_PREFIX = "clac"
 TIME_ENTRY_PREFIX = "tent"
 #: RTM clinician work, Slice 1: a Genex-detected (draft) suggestion.
 CLINICIAN_WORK_SUGGESTION_PREFIX = "cwsg"
+#: RTM startup Slice 1: one startup attestation per episode (derived id).
+RTM_STARTUP_ATTESTATION_PREFIX = "rsta"
 SYNCHRONOUS_INTERACTION_PREFIX = "sync"
 #: 0.4G derived artefacts. REGENERABLE: a fresh id per generation, so
 #: regenerating never overwrites the summary a clinician already read.
@@ -133,6 +135,7 @@ ALL_PREFIXES = (
     CLINICAL_ACTION_PREFIX,
     TIME_ENTRY_PREFIX,
     CLINICIAN_WORK_SUGGESTION_PREFIX,
+    RTM_STARTUP_ATTESTATION_PREFIX,
     SYNCHRONOUS_INTERACTION_PREFIX,
     RTM_EVIDENCE_SUMMARY_PREFIX,
     CODING_ASSISTANCE_PREFIX,

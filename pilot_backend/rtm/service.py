@@ -50,6 +50,7 @@ from ..coding.rules import (
     ConfirmationStatus,
     evaluate,
 )
+from ..domain.clinical_period import local_date_in
 from ..domain.goals import GoalRef, require_clinical_goal_ref
 from ..domain.identity_claims import ClaimKind, IdentityClaim, key_digest
 from ..domain.month_end import MonthEndReport, ReportSection, SectionContent
@@ -551,6 +552,9 @@ class RTMService:
         if attribution_month_for(local_date) != period.cycle_month:
             raise RTMValidationError(
                 "local date falls outside this monitoring period's month")
+        if local_date < self._evidence_floor(period):
+            raise RTMValidationError(
+                "local date is before RTM monitoring started")
 
     def record_synchronous_interaction(
             self, principal, period_id: str, *, local_date: str,
@@ -593,6 +597,20 @@ class RTMService:
     # Derived summaries
     # =====================================================================
 
+    def _evidence_floor(self, period: RTMMonitoringPeriod) -> str:
+        """The first local date RTM evidence may come from: the day the
+        episode was opened, in the period's timezone of record.
+
+        Founder decision (RTM startup Slice 1): in the episode's FIRST month
+        only observations, scheduled opportunities, time and interactions
+        dated ON OR AFTER the start count — never days before the clinician
+        started RTM (and before consent was confirmed). Later months are
+        whole calendar months, as before, because every date in them is
+        already later than the start.
+        """
+        episode = self._load_episode(period.episode_id)
+        return local_date_in(period.timezone_of_record, episode.opened_at)
+
     def _current_month_events(self, period: RTMMonitoringPeriod):
         """The billing month's CURRENT observations, from every plan.
 
@@ -604,8 +622,10 @@ class RTMService:
         """
         current = current_observations(tuple(
             self._repos.observation_events.list_for_child(period.child_id)))
+        floor = self._evidence_floor(period)
         by_id = {e.event_id: e for e in current
-                 if e.attribution_month == period.cycle_month}
+                 if e.attribution_month == period.cycle_month
+                 and e.local_date >= floor}
         return sorted(by_id.values(), key=lambda e: (e.local_date, e.event_id))
 
     def _require_one_child_timezone(self, child_id: str, zone: str) -> None:
@@ -673,6 +693,7 @@ class RTMService:
         Returns `{cycle_id: (cycle, (activity_instance_ref, ...))}`.
         """
         first, last = (d.isoformat() for d in month_bounds(period.cycle_month))
+        floor = self._evidence_floor(period)
         scheduled = {}
         cycles = sorted(
             self._repos.weekly_cycles.list_for_child(period.child_id),
@@ -680,7 +701,8 @@ class RTMService:
         for cycle in cycles:
             if cycle.child_id != period.child_id or not cycle.is_released:
                 continue
-            if cycle.ends_on < first or cycle.starts_on > last:
+            if cycle.ends_on < first or cycle.starts_on > last \
+                    or cycle.ends_on < floor:
                 continue
             dated = self._released_schedule(cycle)
             if dated is None:
@@ -688,12 +710,16 @@ class RTMService:
                     raise RTMConflict(
                         "a released week crossing the billing month has no "
                         "dated schedule")
+                if cycle.starts_on < floor:
+                    raise RTMConflict(
+                        "a released week crossing the RTM start has no "
+                        "dated schedule")
                 refs = {a.activity_instance_ref for a in
                         self._repos.alignments.list_for_cycle(cycle.cycle_id)}
             else:
                 refs = {ref for ref, local_date in dated
                         if attribution_month_for(local_date)
-                        == period.cycle_month}
+                        == period.cycle_month and local_date >= floor}
             if refs:
                 scheduled[cycle.cycle_id] = (cycle, tuple(sorted(refs)))
         return scheduled

@@ -589,6 +589,7 @@ def test_route_table_and_apisurface_cannot_disagree():
         # RTM clinician work Slice 1. Protected; managing clinician only.
         "/pilot/children/{child_id}/rtm-work-detections": False,
         "/pilot/children/{child_id}/rtm-work": False,
+        "/pilot/children/{child_id}/rtm-start": False,
         "/pilot/children/{child_id}/rtm-caregiver-interactions": False,
         "/pilot/rtm-work-suggestions/{suggestion_id}/confirm": False,
         "/pilot/rtm-work-suggestions/{suggestion_id}/discard": False,

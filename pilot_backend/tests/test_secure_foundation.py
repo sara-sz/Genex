@@ -1279,7 +1279,7 @@ def test_audit_metadata_allowlist_is_narrow_and_operational():
             # and a COUNT of categories — never the category names chosen and
             # never the clinician's outcome text.
             "suggestion_id", "work_trigger", "work_source",
-            "work_category_count",
+            "work_category_count", "startup_attestation_id",
         }, key
     # P0-B2a: the caregiver's answers and the bridge wording never enter audit.
     for clinical_p0b2a in ("answers", "bridge_answers", "wording",

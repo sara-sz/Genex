@@ -186,6 +186,9 @@ class AuditAction(str, Enum):
     CLINICIAN_WORK_SUGGESTED = "clinician_work_suggested"
     CLINICIAN_WORK_ATTESTED = "clinician_work_attested"
     CLINICIAN_WORK_DISCARDED = "clinician_work_discarded"
+    # RTM startup Slice 1: the managing clinician started RTM monitoring
+    # (episode + current month + startup attestation, one transaction).
+    RTM_MONITORING_STARTED = "rtm_monitoring_started"
 
 
 class AuditResult(str, Enum):
@@ -367,6 +370,10 @@ ALLOWED_METADATA_KEYS = frozenset({
     "work_trigger",           # active_review | review_resolution | renewal_decision
     "work_source",            # manual | genex_suggested | caregiver_interaction
     "work_category_count",    # 1..8
+    # RTM startup Slice 1. An opaque id (rule_version carries the version);
+    # the start DATE stays in the therapist-only attestation record and
+    # cycle_month carries only the month.
+    "startup_attestation_id",  # opaque rsta_ id
 })
 
 _MAX_METADATA_VALUE_LENGTH = 64

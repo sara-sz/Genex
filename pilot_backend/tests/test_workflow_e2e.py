@@ -329,8 +329,14 @@ def _cycle(e2e, plan_id, goal_id) -> str:
 
 
 def _rtm_period(e2e, goal, plan_id) -> tuple:
-    """An episode and its monitoring period, through the frozen service."""
-    episode = e2e.rtm.open_episode(
+    """An episode and its monitoring period, through the frozen service.
+
+    RTM starts on the 1st of the test month (this suite runs on the real
+    clock): evidence dated before an episode's start never counts."""
+    first = datetime.fromisoformat(f"{MONTH}-01T12:00:00+00:00")
+    started = type(e2e.rtm)(repos=e2e.rtm._repos, recorder=e2e.rtm._recorder,
+                            now=lambda: first)
+    episode = started.open_episode(
         e2e.principal("hannah"), e2e.child,
         [GoalRef(GoalKind.CLINICAL, goal["goal_id"])])
     period = e2e.rtm.open_period(e2e.principal("hannah"), episode.episode_id,

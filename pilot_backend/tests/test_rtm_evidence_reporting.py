@@ -255,8 +255,14 @@ def _instances(result):
 
 
 def _rtm_open(s, ctx):
-    episode = s.rtm.open_episode(s.provider_alpha, s.child,
-                                 [g.ref for g in ctx["goals"]])
+    # RTM started on Oct 1 (T0). Since the RTM-startup slice, evidence dated
+    # before an episode's start never counts, and this fixture's clock has
+    # advanced past the month's practice days by now — so the episode is
+    # opened at the instant the scenario means, not "late".
+    started = type(s.rtm)(repos=s.rtm._repos, recorder=s.rtm._recorder,
+                          now=lambda: T0)
+    episode = started.open_episode(s.provider_alpha, s.child,
+                                   [g.ref for g in ctx["goals"]])
     s.rtm.declare_technology(s.provider_alpha, episode.episode_id,
                              "Genex RTM pilot")
     period = s.rtm.open_period(s.provider_alpha, episode.episode_id,
@@ -1390,7 +1396,9 @@ def test_full_october_end_to_end(s):
     assert adaptation.resulting_change
 
     # --- RTM (0.4F) -------------------------------------------------------
-    episode = s.rtm.open_episode(s.provider_alpha, s.child,
+    # RTM has run since Oct 1 (T0): pre-start evidence never counts.
+    episode = type(s.rtm)(repos=s.rtm._repos, recorder=s.rtm._recorder,
+                          now=lambda: T0).open_episode(s.provider_alpha, s.child,
                                  [primary.ref, secondary.ref])
     technology = s.rtm.declare_technology(s.provider_alpha,
                                           episode.episode_id, "Genex RTM pilot")

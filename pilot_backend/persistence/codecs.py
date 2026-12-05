@@ -96,6 +96,7 @@ from ..domain.month_end import (
     ReportState,
     SectionContent,
 )
+from ..domain.rtm_startup import RTMStartupAttestation
 from ..domain.rtm import (
     EpisodeStatus,
     PeriodStatus,
@@ -1057,6 +1058,14 @@ SPECS: Dict[type, Dict[str, Kind]] = {
         "included_in_other_billed_service": BOOL, "attested": BOOL,
         "suggestion_id": STR, "interaction_id": STR,
         "attested_at": DT, "schema_version": STR,
+    },
+    RTMStartupAttestation: {
+        "attestation_id": STR, "episode_id": STR, "child_id": STR,
+        "provider_id": STR, "start_local_date": STR, "timezone_of_record": STR,
+        "focus_plan_id": STR, "clinically_appropriate": BOOL,
+        "caregiver_consent_documented": BOOL,
+        "no_billing_guarantee_acknowledged": BOOL, "attested_at": DT,
+        "rule_version": STR, "schema_version": STR,
     },
     DevelopmentalClosingEvaluation: {
         "evaluation_id": STR, "child_id": STR, "focus_plan_id": STR,

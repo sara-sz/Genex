@@ -1461,7 +1461,9 @@ jobs:
                      "pilot_backend/rtm/evidence.py",
                      "pilot_backend/rtm/reporting.py",
                      "pilot_backend/domain/clinician_work.py",
-                     "pilot_backend/rtm/clinician_work.py"]
+                     "pilot_backend/rtm/clinician_work.py",
+                     "pilot_backend/domain/rtm_startup.py",
+                     "pilot_backend/rtm/startup.py"]
           offenders = []
           for relative in MODULES:
               tree = ast.parse(pathlib.Path(relative).read_text())

@@ -166,7 +166,7 @@ class ClinicianWorkService:
                 return None
             if not set(areas) <= set(REVIEW_AREAS):
                 raise ClinicianWorkRefused("unknown reviewed area")
-            if not self._has_monitoring_data(child_id, period.cycle_month):
+            if not self._has_monitoring_data(period):
                 return None   # nothing to review yet (e.g. first-plan setup)
             categories = [REVIEW_AREAS[a] for a in areas]
             ref = ""
@@ -204,12 +204,10 @@ class ClinicianWorkService:
                     work_category_count=len(suggestion.suggested_categories))
         return suggestion
 
-    def _has_monitoring_data(self, child_id: str, month: str) -> bool:
-        events = [e for c in self._repos.weekly_cycles.list_for_child(child_id)
-                  for e in self._repos.observation_events.list_for_cycle(
-                      c.cycle_id)]
-        return any(e.attribution_month == month
-                   for e in current_observations(tuple(events)))
+    def _has_monitoring_data(self, period) -> bool:
+        """Current monitoring data in the period's month ON OR AFTER the RTM
+        start — the same evidence the month's summary counts."""
+        return bool(self._rtm._current_month_events(period))
 
     def _resolution_categories(self, principal, child_id: str, movement_id: str):
         resolution = self._repos.developmental_review_resolutions \
@@ -274,6 +272,9 @@ class ClinicianWorkService:
             raise ClinicianWorkRefused("state whether another service billed it")
         if not (clinical_outcome or "").strip():
             raise ClinicianWorkRefused("a clinical outcome is required")
+        if local_date < self._rtm._evidence_floor(period):
+            # RTM startup rule: no RTM work before the clinician started RTM.
+            raise ClinicianWorkRefused("this date is before RTM monitoring started")
         entry = TimeEntry.record(
             period.period_id, period.child_id, principal.application_id,
             local_date=local_date, timezone_of_record=period.timezone_of_record,

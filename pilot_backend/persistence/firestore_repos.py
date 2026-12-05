@@ -1527,6 +1527,27 @@ class FirestoreClinicianWorkAttestationRepository(_BaseRepo):
         return self._query("child_id", child_id)
 
 
+class FirestoreRTMStartupAttestationRepository(_BaseRepo):
+    """ONE startup attestation per RTM episode (derived id). Create-only."""
+
+    record_type = "rtm_startup_attestation"
+
+    @property
+    def model(self):
+        from ..domain.rtm_startup import RTMStartupAttestation
+        return RTMStartupAttestation
+
+    def create(self, attestation):
+        return self._create(attestation.attestation_id, attestation)
+
+    def find_for_episode(self, episode_id: str):
+        from ..domain.rtm_startup import startup_attestation_id
+        try:
+            return self._get(startup_attestation_id(episode_id))
+        except RecordNotFound:
+            return None
+
+
 class _PeriodScopedRepo(_BaseRepo):
     """Records belonging to exactly one monitoring period."""
 
@@ -1812,6 +1833,8 @@ class FirestoreRepositories:
             FirestoreClinicianWorkDispositionRepository(store)
         self.clinician_work_attestations = \
             FirestoreClinicianWorkAttestationRepository(store)
+        self.rtm_startup_attestations = \
+            FirestoreRTMStartupAttestationRepository(store)
         self.rtm_episodes = FirestoreRTMEpisodeRepository(store)
         self.rtm_periods = FirestoreRTMPeriodRepository(store)
         self.rtm_technologies = FirestoreRTMTechnologyRepository(store)

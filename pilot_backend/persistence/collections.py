@@ -141,6 +141,7 @@ COLLECTIONS: Mapping[str, str] = {
     "clinician_work_suggestion": "pilot_clinician_work_suggestions",
     "clinician_work_disposition": "pilot_clinician_work_dispositions",
     "clinician_work_attestation": "pilot_clinician_work_attestations",
+    "rtm_startup_attestation": "pilot_rtm_startup_attestations",
     # 0.4F RTM evidence. An episode and a period are separate collections
     # because they have separate lifetimes: a month ending must not be able
     # to reach an episode row at all.

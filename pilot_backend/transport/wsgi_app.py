@@ -232,6 +232,10 @@ CHILD_PLAN_REVIEW_ROUTE = "/pilot/children/{child_id}/plan-review"
 #: RTM clinician work, Slice 1 — managing-clinician only, every one.
 CHILD_RTM_WORK_DETECTIONS_ROUTE = "/pilot/children/{child_id}/rtm-work-detections"
 CHILD_RTM_WORK_ROUTE = "/pilot/children/{child_id}/rtm-work"
+#: RTM startup Slice 1: the ONE product action that starts RTM monitoring
+#: (episode + this month's period + startup attestation), or opens the
+#: current month for an active episode. Idempotent.
+CHILD_RTM_START_ROUTE = "/pilot/children/{child_id}/rtm-start"
 CHILD_RTM_INTERACTIONS_ROUTE = (
     "/pilot/children/{child_id}/rtm-caregiver-interactions")
 RTM_SUGGESTION_CONFIRM_ROUTE = "/pilot/rtm-work-suggestions/{suggestion_id}/confirm"
@@ -286,6 +290,7 @@ ROUTE_TABLE: Tuple[Tuple[str, str, bool], ...] = (
     ("POST", PLAN_CLOSING_EVALUATION_ROUTE, False),
     ("POST", CHILD_RTM_WORK_DETECTIONS_ROUTE, False),
     ("POST", CHILD_RTM_WORK_ROUTE, False),
+    ("POST", CHILD_RTM_START_ROUTE, False),
     ("POST", CHILD_RTM_INTERACTIONS_ROUTE, False),
     ("POST", RTM_SUGGESTION_CONFIRM_ROUTE, False),
     ("POST", RTM_SUGGESTION_DISCARD_ROUTE, False),
@@ -1112,6 +1117,7 @@ class PilotWSGIApplication:
                 ("children", "rtm-work-detections",
                  CHILD_RTM_WORK_DETECTIONS_ROUTE, ("POST",)),
                 ("children", "rtm-work", CHILD_RTM_WORK_ROUTE, ("POST",)),
+                ("children", "rtm-start", CHILD_RTM_START_ROUTE, ("POST",)),
                 ("children", "rtm-caregiver-interactions",
                  CHILD_RTM_INTERACTIONS_ROUTE, ("POST",)),
                 ("rtm-work-suggestions", "confirm",
@@ -1890,7 +1896,30 @@ class PilotWSGIApplication:
                 entry["work"] = {p.period_id: work.period_view(p)
                                  for p in periods}
                 payload.append(entry)
-            return {"episodes": payload}
+            # RTM startup Slice 1: whether RTM is started, the current month's
+            # period, and why it cannot start (readable reasons for the UI).
+            return {"episodes": payload,
+                    "startup": self._rtm_startup_view(rtm, principal, resource)}
+
+        if route == CHILD_RTM_START_ROUTE:
+            from .body import read_json_body
+
+            body = read_json_body(environ, allowed=[
+                "clinically_appropriate", "caregiver_consent_documented",
+                "no_billing_guarantee_acknowledged"], required=[])
+            started = self._rtm_startup_service(rtm).start(
+                principal, resource,
+                clinically_appropriate=body.get("clinically_appropriate"),
+                caregiver_consent_documented=body.get(
+                    "caregiver_consent_documented"),
+                no_billing_guarantee_acknowledged=body.get(
+                    "no_billing_guarantee_acknowledged"),
+                request_id=request_id)
+            return {"rtm_start": {
+                "episode_created": started.episode_created,
+                "period_created": started.period_created,
+                "cycle_month": started.period.cycle_month},
+                "startup": self._rtm_startup_view(rtm, principal, resource)}
 
         if route in (CHILD_RTM_WORK_DETECTIONS_ROUTE, CHILD_RTM_WORK_ROUTE,
                      CHILD_RTM_INTERACTIONS_ROUTE, RTM_SUGGESTION_CONFIRM_ROUTE,
@@ -2590,6 +2619,57 @@ class PilotWSGIApplication:
         return {"work": {**entry_payload(entry, att),
                          "supersedes_time_entry_id":
                              entry.supersedes_time_entry_id}}
+
+    def _rtm_startup_service(self, rtm):
+        from ..rtm.startup import RTMStartupService
+
+        return RTMStartupService(repos=self._repos, rtm=rtm, now=rtm._stamp)
+
+    def _rtm_startup_view(self, rtm, principal, child_id):
+        """Clinician-only startup state. Codes, dates and the plan's own goal
+        wording; no billing determination of any kind."""
+        startup = self._rtm_startup_service(rtm)
+        ready = startup.readiness(principal, child_id)
+        attestation = (self._repos.rtm_startup_attestations.find_for_episode(
+            ready.episode.episode_id) if ready.episode else None)
+        technologies = (self._repos.rtm_technologies.list_for_episode(
+            ready.episode.episode_id) if ready.episode else [])
+        goals = []
+        if ready.plan is not None:
+            goals = [{"goal_id": snap.goal_id, "text": snap.goal_text_at_snapshot}
+                     for snap in sorted(
+                         self._repos.goal_snapshots.list_for_plan(
+                             ready.plan.focus_plan_id),
+                         key=lambda snap: snap.priority_rank)
+                     if snap.goal_kind.value == "clinical"]
+        return {
+            "state": ready.state,
+            "blockers": list(ready.blockers),
+            "today": ready.today or None,
+            "current_month": ready.month or None,
+            "current_period_id": ready.period.period_id if ready.period else None,
+            "episode_id": ready.episode.episode_id if ready.episode else None,
+            "plan": ({"focus_plan_id": ready.plan.focus_plan_id,
+                      "timezone_of_record": ready.plan.timezone_of_record,
+                      "goals": goals} if ready.plan is not None else None),
+            "attestation": ({
+                "start_local_date": attestation.start_local_date,
+                "timezone_of_record": attestation.timezone_of_record,
+                "clinically_appropriate": attestation.clinically_appropriate,
+                "caregiver_consent_documented":
+                    attestation.caregiver_consent_documented,
+                "no_billing_guarantee_acknowledged":
+                    attestation.no_billing_guarantee_acknowledged,
+                "attested_at": attestation.attested_at.isoformat(),
+            } if attestation else None),
+            # Payer coverage is verified OUTSIDE Genex in the Pilot; nothing
+            # here records or decides it.
+            "payer_coverage": "not_recorded_in_genex",
+            # Startup never declares or validates technology. There is no
+            # "validated" value in the model (RegulatoryStatus.UNDER_REVIEW).
+            "technology_status": ("validation_pending" if technologies
+                                  else "not_declared"),
+        }
 
     def _recalibration_service(self, goals, plans, weekly):
         """P0-B2a over the request's frozen services."""

@@ -72,6 +72,7 @@ def _pin_wall_clock(monkeypatch, clock):
     activation would anchor the clinical period on the real date."""
     from pilot_backend.goals import service as goals_service
     from pilot_backend.planning import service as planning_service
+    from pilot_backend.rtm import service as rtm_service
     from pilot_backend.weekly import service as weekly_service
 
     class _Pinned(datetime):
@@ -80,7 +81,8 @@ def _pin_wall_clock(monkeypatch, clock):
             value = clock()
             return value if tz is None else value.astimezone(tz)
 
-    for module in (goals_service, planning_service, weekly_service):
+    for module in (goals_service, planning_service, rtm_service,
+                   weekly_service):
         monkeypatch.setattr(module, "datetime", _Pinned)
 
 

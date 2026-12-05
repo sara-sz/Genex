@@ -692,8 +692,12 @@ def test_renewal_does_not_reset_rtm(monkeypatch):
 
     r = _through_final_week(monkeypatch)
     rtm = RTMService(repos=r.repos, recorder=r.world.recorder, now=r.clock)
+    # RTM has run since Dec 1: evidence before an episode's start never counts.
+    resume = r.clock.value
+    r.clock.set("2026-12-01")
     episode = rtm.open_episode(r.provider, CHILD, [GoalRef(
         GoalKind.CLINICAL, r.goal.ref.goal_id)])
+    r.clock.value = resume
     period = rtm.open_period(r.provider, episode.episode_id,
                              r.plan.focus_plan_id, cycle_month="2026-12")
     rtm.record_time(r.provider, period.period_id, local_date="2026-12-08",

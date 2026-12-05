@@ -33,12 +33,15 @@ def work(repos, unique_suffix):
     from pilot_backend.rtm.service import RTMService
 
     w = _make_world(repos, unique_suffix, place=True)
-    w.clock.set("2026-10-09")
     goal = w.recal()._goals.list_clinical_goals(w.provider, w.child_id)[0]
     recorder = AuditRecorder(repos.audit_events, environment="test")
     w.rtm = RTMService(repos=repos, recorder=recorder, now=w.clock)
+    # RTM has run since the plan started (10-07): evidence before an
+    # episode's start never counts (RTM startup Slice 1).
+    w.clock.set("2026-10-07")
     episode = w.rtm.open_episode(w.provider, w.child_id,
                                  [GoalRef(GoalKind.CLINICAL, goal.clinical_goal_id)])
+    w.clock.set("2026-10-09")
     w.period = w.rtm.open_period(w.provider, episode.episode_id,
                                  w.plan.focus_plan_id, cycle_month="2026-10")
     w.work = lambda: ClinicianWorkService(repos=repos, rtm=w.rtm, now=w.clock)
