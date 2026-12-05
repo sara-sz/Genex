@@ -413,17 +413,23 @@ def test_the_whole_chain_through_the_real_routes(stack):
 
     # 10. Immutable after a goal revision.
     from pilot_backend.domain.goals import GoalKind, GoalRef
-    from pilot_backend.goals.service import GoalService
-    from pilot_backend.auth.interface import VerifiedToken
-    from pilot_backend.auth.resolver import resolve_principal
 
-    goals = GoalService(repos=stack.repos, recorder=None, now=lambda: NOW,
-                        content_authority=_content_authority())
-    principal = resolve_principal(
-        VerifiedToken(subject=stack.provider_subject), stack.repos)
-    goals.revise_goal(principal, GoalRef(GoalKind.CLINICAL, goal_id),
-                      text="A revised wording the released week must not adopt.",
-                      reason="clinician refinement")
+    # The goal service now refuses a mid-plan revision while weekly care can
+    # still release (exception / renewal slices), so the newer-version STATE
+    # is written directly: the released week must not adopt it.
+    from pilot_backend.domain.goals import EditType, GoalVersion
+    from pilot_backend.domain.roles import ActorRole
+    goal = stack.repos.clinical_goals.get_by_id(goal_id)
+    previous = stack.repos.goal_versions.get_by_id(goal.current_version_id)
+    version = GoalVersion.create(
+        GoalRef(GoalKind.CLINICAL, goal_id), previous.version_number + 1,
+        "A revised wording the released week must not adopt.",
+        EditType.MODIFIED, actor_id="prov_fixture",
+        actor_role=ActorRole.PROVIDER, reason="clinician refinement",
+        supersedes_version_id=previous.version_id)
+    stack.repos.goal_versions.append(version)
+    stack.repos.clinical_goals.update(goal.with_current_version(
+        version.version_id))
 
     status, after = _call(stack.app, stack.this_week,
                           bearer="Bearer token-caregiver")

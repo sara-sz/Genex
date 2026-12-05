@@ -1272,6 +1272,9 @@ def test_audit_metadata_allowlist_is_narrow_and_operational():
             "resolution_id", "movement_id", "review_reason",
             "attempted_direction", "resolution_action", "step_before_ref",
             "step_before_index", "step_after_ref", "step_after_index",
+            # Renewal Slice 1 closing evaluation: an opaque dcev_ id and the
+            # movement rule's closed outcome / reason codes.
+            "closing_evaluation_id", "evaluation_outcome", "evaluation_reason",
         }, key
     # P0-B2a: the caregiver's answers and the bridge wording never enter audit.
     for clinical_p0b2a in ("answers", "bridge_answers", "wording",

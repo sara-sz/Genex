@@ -149,12 +149,15 @@ def test_a_revision_before_weekly_care_begins_is_still_allowed(monkeypatch):
     assert v.version_number == 2
 
 
-def test_renewal_reopens_revision_closes_old_items_and_the_successor_runs(
+def test_renewal_reopens_revision_and_pending_items_must_be_resolved_first(
         monkeypatch):
-    """Renewal is the place a goal changes: once the plan's period ends the
-    incumbent no longer governs, a revision is allowed, the successor
-    snapshots the NEW wording, and the old plan's unresolved item reads
-    `closed_by_plan_renewal` without any migration write."""
+    """Renewal is the place a goal changes: once the incumbent can release no
+    more weeks a revision is allowed, and the successor snapshots the NEW
+    wording. Renewal Slice 1: a PENDING item on the incumbent now BLOCKS the
+    successor's activation — it is resolved in the renewal window (the plan
+    is still ACTIVE), never silently closed by the renewal."""
+    from pilot_backend.goals.errors import SuccessorActivationBlocked
+
     r = _pending_world(monkeypatch)
     _sync_goal_clock(r)
     r.clock.set(AFTER_PERIOD)
@@ -166,6 +169,13 @@ def test_renewal_reopens_revision_closes_old_items_and_the_successor_runs(
     successor = r.plans.create_plan(r.provider, CHILD, "2026-12", TZ)
     r.plans.allocate_goal(r.provider, successor.focus_plan_id, r.goal.ref,
                           priority_rank=1)
+    with pytest.raises(SuccessorActivationBlocked) as refused:
+        r.plans.activate_plan(r.provider, successor.focus_plan_id)
+    assert refused.value.code == "pending_reviews"
+    # Resolved in the renewal window, then the end-of-plan judgement, then the
+    # clinician's step, then activation.
+    r.recal.resolve_review(r.provider, r.item.movement_id, "keep_current_step")
+    r.recal.record_closing_evaluation(r.provider, r.plan.focus_plan_id)
     r.recal.place(r.provider, successor.focus_plan_id, "step_3")
     r.plans.activate_plan(r.provider, successor.focus_plan_id)
     week = r.service.release_week_one(
@@ -174,16 +184,10 @@ def test_renewal_reopens_revision_closes_old_items_and_the_successor_runs(
     snap = r.repos.weekly_plan_snapshots.list_for_cycle(week.cycle_id)[0]
     assert snap.document()["goals"][0]["goal_version_id"] == v.version_id
 
-    resolutions_before = _rows(r, "pilot_developmental_review_resolutions")
     old = [p for p in r.recal.start_view(r.provider, CHILD)["placements"]
            if p["focus_plan_id"] == r.plan.focus_plan_id][0]
-    assert [i["status"] for i in old["review_items"]] == [
-        "closed_by_plan_renewal"]
-    with pytest.raises(ReviewResolutionRefused):
-        r.recal.resolve_review(r.provider, r.item.movement_id,
-                               "keep_current_step")
-    assert _rows(r, "pilot_developmental_review_resolutions") == \
-        resolutions_before == []
+    assert [i["status"] for i in old["review_items"]] == ["resolved"], \
+        "no item closed without a clinical decision"
 
 
 # ===========================================================================

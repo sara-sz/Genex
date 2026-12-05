@@ -226,6 +226,11 @@ PLAN_DEVELOPMENTAL_PLACEMENT_ROUTE = (
 #: developmental review item. Provider-only; a caregiver is refused.
 DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE = (
     "/pilot/developmental-reviews/{movement_id}/resolution")
+#: Renewal Slice 1. The provider's whole renewal workflow in one read, and the
+#: clinician's action that freezes the incumbent's end-of-plan judgement.
+CHILD_PLAN_REVIEW_ROUTE = "/pilot/children/{child_id}/plan-review"
+PLAN_CLOSING_EVALUATION_ROUTE = (
+    "/pilot/monthly-plans/{focus_plan_id}/closing-evaluation")
 
 #: (method, template, is_public). Explicit; no prefix matching anywhere.
 ROUTE_TABLE: Tuple[Tuple[str, str, bool], ...] = (
@@ -269,6 +274,8 @@ ROUTE_TABLE: Tuple[Tuple[str, str, bool], ...] = (
     ("GET", CHILD_DEVELOPMENTAL_START_ROUTE, False),
     ("POST", PLAN_DEVELOPMENTAL_PLACEMENT_ROUTE, False),
     ("POST", DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE, False),
+    ("GET", CHILD_PLAN_REVIEW_ROUTE, False),
+    ("POST", PLAN_CLOSING_EVALUATION_ROUTE, False),
 )
 
 _STATUS_TEXT = {
@@ -1084,6 +1091,9 @@ class PilotWSGIApplication:
                  PLAN_DEVELOPMENTAL_PLACEMENT_ROUTE, ("POST",)),
                 ("developmental-reviews", "resolution",
                  DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE, ("POST",)),
+                ("children", "plan-review", CHILD_PLAN_REVIEW_ROUTE, ("GET",)),
+                ("monthly-plans", "closing-evaluation",
+                 PLAN_CLOSING_EVALUATION_ROUTE, ("POST",)),
         ):
             resource = _match_resource_subroute(path, collection, tail)
             if resource is None:
@@ -1540,7 +1550,9 @@ class PilotWSGIApplication:
             from ..domain.content_authority import ActivityBankContentAuthority
             authority = ActivityBankContentAuthority(self._activity_bank)
         return (GoalService(content_authority=authority, **shared),
-                MonthlyPlanService(**shared),
+                MonthlyPlanService(
+                    developmental_ladder=self._developmental_ladder,
+                    ladder_configured=True, **shared),
                 WeeklyService(**shared), RTMService(**shared))
 
     def _handle_workflow(self, environ, route: str, method: str,
@@ -1691,6 +1703,32 @@ class PilotWSGIApplication:
         if route == CHILD_DEVELOPMENTAL_START_ROUTE:
             return {"developmental_start": self._recalibration_service(
                 goals, plans, weekly).start_view(principal, resource)}
+
+        if route == CHILD_PLAN_REVIEW_ROUTE:
+            # Renewal Slice 1. Provider-only (the managing clinician); a
+            # caregiver is refused by the service before anything is read.
+            from ..integration.renewal import PlanReview
+            from ..domain.entities import utc_now as _utc_now
+            recal = self._recalibration_service(goals, plans, weekly)
+            return {"plan_review": PlanReview(
+                repos=self._repos, recal=recal,
+                ladder=self._developmental_ladder,
+                now=_utc_now).review(principal, resource)}
+
+        if route == PLAN_CLOSING_EVALUATION_ROUTE:
+            # No body: the evaluation is DERIVED from stored records, never
+            # supplied. An empty object is accepted; any field refuses.
+            read_json_body(environ, allowed=[], required=[])
+            record = self._recalibration_service(
+                goals, plans, weekly).record_closing_evaluation(
+                    principal, resource, request_id=request_id)
+            return {"closing_evaluation": {
+                "status": "recorded",
+                "outcome": record.outcome.value,
+                "proposed_step_key": self._developmental_ladder.node(
+                    record.proposed_step_ref).step_key,
+                "evaluated_at": record.evaluated_at.isoformat(),
+            }}
 
         if route == DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE:
             # Slice 1. Exactly `{"action": ...}`; any other field refuses.

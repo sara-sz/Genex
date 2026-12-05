@@ -252,6 +252,9 @@ def _successor(monkeypatch):
     successor = r.plans.create_plan(r.provider, CHILD, "2026-12", "America/New_York")
     r.plans.allocate_goal(r.provider, successor.focus_plan_id, r.goal.ref,
                           priority_rank=1)
+    # Renewal Slice 1: the incumbent's final week is judged first. Week 2 had
+    # no feedback, so the closing evaluation proposes the actual ending step.
+    r.recal.record_closing_evaluation(r.provider, r.plan.focus_plan_id)
     return r, successor
 
 
@@ -264,25 +267,22 @@ def test_the_successor_is_offered_the_previous_final_step(monkeypatch):
 
 
 def test_a_successor_is_never_placed_by_itself(monkeypatch):
-    """No placement is carried: activating and releasing the successor
-    without one writes no placement, no audit, no movement — P0-B1 Week 1."""
+    """No placement is carried — and (Renewal Slice 1) a successor of a child
+    on the developmental pathway can no longer be ACTIVATED without one: the
+    old P0-B1 fall-back silently dropped the child off the ladder for good."""
+    from pilot_backend.goals.errors import SuccessorActivationBlocked
+
     r, succ = _successor(monkeypatch)
     events_before = len(placement_events(r))
-    r.plans.activate_plan(r.provider, succ.focus_plan_id)
-    week = r.service.release_week_one(
-        r.provider, CHILD, family_declared_capacity=3, cycle_month="2026-12",
-        local_date=SUCCESSOR_DAY)
-    assert week.focus_plan_id == succ.focus_plan_id
+    with pytest.raises(SuccessorActivationBlocked) as refused:
+        r.plans.activate_plan(r.provider, succ.focus_plan_id)
+    assert refused.value.code == "placement_missing"
+    assert r.repos.focus_plans.get_by_id(succ.focus_plan_id).state.value == "draft"
     assert r.repos.developmental_placements.find_for_plan(
         succ.focus_plan_id) is None
     assert len(placement_events(r)) == events_before
     assert [m for m in r.movement_docs()
             if m["focus_plan_id"] == succ.focus_plan_id] == []
-    # Unplaced => exactly the P0-B1 Week 1 (both anchor families, content-
-    # digest order) — the same three activities an unplaced first plan gets.
-    assert set(r.refs(week)) == {"My Turn", "More Bubbles", "All Done and Stop"}
-    with pytest.raises(PlacementRefused):
-        r.recal.place(r.provider, succ.focus_plan_id, "step_4")
 
 
 def test_confirming_the_successor_proposal_is_its_own_approval(monkeypatch):

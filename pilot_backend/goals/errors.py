@@ -30,6 +30,18 @@ class GoalRevisionDeferred(GoalConflict):
     """
 
 
+class SuccessorActivationBlocked(GoalConflict):
+    """Renewal Slice 1. The successor fails a renewal rule (pending review
+    items on the incumbent, an unjudged final week, a missing or stale
+    developmental starting step, a goal that is not current). `code` is the
+    machine-readable blocker from `integration.renewal`; the HTTP layer still
+    renders the constant 403."""
+
+    def __init__(self, code: str):
+        super().__init__(f"successor activation blocked: {code}")
+        self.code = code
+
+
 class SuccessorActivationPremature(GoalConflict):
     """P0-C renewal. Another active clinician-approved plan can still hold the
     child's current or upcoming week, so a successor may not be activated yet.

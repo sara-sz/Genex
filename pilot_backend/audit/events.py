@@ -176,6 +176,10 @@ class AuditAction(str, Enum):
     # transaction as the immutable resolution, under an id derived from it.
     DEVELOPMENTAL_REVIEW_RESOLVED = "developmental_review_resolved"
 
+    # Renewal Slice 1. The ONE closing evaluation of a placed plan, written in
+    # the SAME transaction as the immutable evaluation, under a derived id.
+    DEVELOPMENTAL_CLOSING_EVALUATED = "developmental_closing_evaluated"
+
 
 class AuditResult(str, Enum):
     SUCCESS = "success"
@@ -345,6 +349,11 @@ ALLOWED_METADATA_KEYS = frozenset({
     "step_before_index",      # 0..4
     "step_after_ref",         # opaque node1: id
     "step_after_index",       # 0..4
+    # Renewal Slice 1 closing evaluation. Opaque id and closed enums only; the
+    # source/proposed steps reuse step_before_*/step_after_*.
+    "closing_evaluation_id",  # opaque dcev_ id
+    "evaluation_outcome",     # moved | no_move | requires_clinician_review
+    "evaluation_reason",      # the movement rule's closed reason code
 })
 
 _MAX_METADATA_VALUE_LENGTH = 64

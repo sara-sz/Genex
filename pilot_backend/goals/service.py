@@ -940,19 +940,14 @@ class GoalService:
         """Would revising `ref` now stall a plan's weekly care?
 
         True iff an ACTIVE plan allocates this goal, has released at least one
-        week, and can still hold today's or next week — the SAME governance
-        rule the release uses (and that keeps a successor from activating), so
-        the refusal lasts exactly as long as the incumbent can still release.
-        Once renewal is due, the incumbent no longer governs and the revision
-        is allowed again, for the successor to snapshot at activation. An
-        ambiguous state fails closed (treated as in progress).
+        week, and can still release ANOTHER week (`release_horizon`). Renewal
+        Slice 1: once the incumbent's final week is released, nothing more can
+        stall, so the revision opens — during that final week, without waiting
+        for the nominal period end. The successor freezes the new version at
+        activation; the incumbent's own snapshots never change.
         """
         from ..domain.monthly_plan import MonthlyPlanState  # noqa: WPS433
-        from ..integration.governing_plan import (  # noqa: WPS433
-            GovernanceOutcome,
-            GoverningPlanAmbiguous,
-            resolve_governance,
-        )
+        from ..integration.governing_plan import release_horizon  # noqa
 
         for plan in self._repos.focus_plans.list_for_child(child_id):
             if plan.state is not MonthlyPlanState.ACTIVE:
@@ -967,14 +962,7 @@ class GoalService:
                 plan.focus_plan_id))
             if not any(c.is_released for c in cycles):
                 continue  # weekly care has not begun
-            try:
-                governance = resolve_governance(
-                    plans=[plan], cycles_by_plan={plan.focus_plan_id: cycles},
-                    now=self._stamp())
-            except GoverningPlanAmbiguous:
-                return True
-            if governance.outcome in (GovernanceOutcome.COVERED,
-                                      GovernanceOutcome.NEXT_WEEK):
+            if release_horizon(plan, cycles, now=self._stamp()).can_release_more:
                 return True
         return False
 

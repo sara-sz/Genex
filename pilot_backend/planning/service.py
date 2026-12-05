@@ -75,6 +75,7 @@ from ..goals.errors import (
     GoalAuthorizationError,
     GoalConflict,
     GoalValidationError,
+    SuccessorActivationBlocked,
     SuccessorActivationPremature,
 )
 from ..persistence.document_store import DocumentStoreError
@@ -94,11 +95,18 @@ class MonthlyPlanService:
     """Authorized reads and writes for monthly direction."""
 
     def __init__(self, *, repos, recorder=None, now=None,
-                 repos_factory=None) -> None:
+                 repos_factory=None, developmental_ladder=None,
+                 ladder_configured: bool = False) -> None:
         self._repos = repos
         self._recorder = recorder
         self._repos_factory = repos_factory or _default_repos_factory
         self._now = now
+        #: Renewal Slice 1. The composition root passes the configured ladder
+        #: (possibly None) with `ladder_configured=True`, so activation can also
+        #: verify the successor's step against the envelope. A bare service
+        #: (tests) still enforces every repository-level renewal rule.
+        self._ladder = developmental_ladder
+        self._ladder_configured = ladder_configured
 
     def _stamp(self) -> datetime:
         return self._now() if self._now else datetime.now(timezone.utc)
@@ -199,7 +207,8 @@ class MonthlyPlanService:
         return plan
 
     def activate_plan(self, principal, focus_plan_id: str, *,
-                      request_id: str = "") -> MonthlyFocusPlan:
+                      request_id: str = "",
+                      _attempt: int = 0) -> MonthlyFocusPlan:
         """Take clinical governance, snapshot the allocations, go ACTIVE.
 
         Refuses a plan with no active allocation: an active plan that is about
@@ -210,6 +219,11 @@ class MonthlyPlanService:
         plan = self._load_plan(focus_plan_id)
         self._authorize(principal, plan.child_id)
         self._require_plan_author(principal, plan.child_id)
+        if plan.state is MonthlyPlanState.ACTIVE:
+            # Renewal Slice 1: an identical retry after a lost response. The
+            # plan IS the outcome the caller asked for; nothing is written and
+            # no second activation or close event is recorded.
+            return plan
         if plan.state is not MonthlyPlanState.DRAFT:
             raise GoalConflict("only a draft plan can be activated")
 
@@ -268,6 +282,22 @@ class MonthlyPlanService:
                 "another clinician-approved plan still governs this child's "
                 "current or upcoming week")
 
+        # 2b. Renewal Slice 1: the clinical rules of a successor. Pending review
+        #     items, an unjudged final week, a missing / stale / invalid
+        #     developmental step, a goal that is not current.
+        from ..integration.renewal import UNSET, first_activation_blocker
+        blocked = first_activation_blocker(
+            self._repos, plan, others, now=now,
+            ladder=self._ladder if self._ladder_configured else UNSET)
+        if blocked:
+            self._audit(AuditAction.MONTHLY_PLAN_ACTIVATED, AuditResult.FAILURE,
+                        RESOURCE_FOCUS_PLAN, principal=principal,
+                        child_id=plan.child_id, resource_id=focus_plan_id,
+                        request_id=request_id, focus_plan_id=focus_plan_id,
+                        cycle_month=plan.cycle_month,
+                        plan_state=plan.state.value)
+            raise SuccessorActivationBlocked(blocked)
+
         # 3. One transaction: hand-off, snapshots, retirements, activation.
         claim_generation = generation + 1 if holder is not None else generation
         claim_id = claim_document_id(kind, digest, claim_generation)
@@ -301,7 +331,32 @@ class MonthlyPlanService:
 
         try:
             self._repos.store.run_in_transaction(_handoff)
-        except (DuplicateRecord, DocumentStoreError):
+        except Exception as exc:  # noqa: BLE001 - classified below
+            # Renewal Slice 1: concurrent IDENTICAL activations converge.
+            #
+            # Read ORDER matters. The governance generation is read FIRST and
+            # the plan SECOND: the hand-off commits both together, so if the
+            # generation moved because THIS plan won, the later plan read must
+            # see it ACTIVE — the reverse order could see the draft, then a
+            # moved generation, and wrongly refuse an identical caller.
+            advanced = self._repos.identity_claims.next_generation(
+                kind, digest) != generation
+            current = self._load_plan(focus_plan_id)
+            if current.state is MonthlyPlanState.ACTIVE:
+                return current          # this plan won (here or elsewhere)
+            if not isinstance(exc, (DuplicateRecord, DocumentStoreError)):
+                raise
+            if _attempt < 2 and not advanced and \
+                    current.state is MonthlyPlanState.DRAFT:
+                # EVERY racer lost to contention: no plan took governance.
+                # Re-run the WHOLE activation (state, guards and claim
+                # generation all re-read) so one identical caller wins. Never
+                # retried when ANOTHER activation won: that loser is refused,
+                # so a second successor can never close the winner. (No sleep:
+                # the SDK's own commit retries already back off.)
+                return self.activate_plan(principal, focus_plan_id,
+                                          request_id=request_id,
+                                          _attempt=_attempt + 1)
             self._audit(AuditAction.MONTHLY_PLAN_ACTIVATED, AuditResult.FAILURE,
                         RESOURCE_FOCUS_PLAN, principal=principal,
                         child_id=plan.child_id, resource_id=focus_plan_id,

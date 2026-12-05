@@ -162,6 +162,16 @@ class FirestoreDocumentStore:
             # caller's point of view another writer holds the key — and the
             # SDK's text can name documents and fields.
             raise DocumentStoreError("transaction conflicted and was abandoned") from None
+        except ValueError as exc:
+            # Renewal Slice 1 (found by the 8-way activation race): when the
+            # SDK exhausts its own commit retries it raises a bare ValueError
+            # ("Failed to commit transaction in N attempts."), which used to
+            # escape as a 500. ONLY that message is contention; any other
+            # ValueError comes from `fn` (domain refusals) and is re-raised.
+            if "Failed to commit transaction" in str(exc):
+                raise DocumentStoreError(
+                    "transaction conflicted and was abandoned") from None
+            raise
 
     # -- DocumentStore -----------------------------------------------------
 

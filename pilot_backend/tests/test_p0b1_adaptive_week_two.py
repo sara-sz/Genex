@@ -461,10 +461,24 @@ def test_goal_version_and_anchor_are_unchanged_and_proven(a):
 
 
 def test_a_revised_goal_version_refuses_before_any_write(a):
-    a.goals.revise_goal(
-        a.provider, GoalRef(GoalKind.CLINICAL, a.goal.clinical_goal_id),
-        "Help {child} combine two words during play.",
-        reason="clinician reworded between weeks")
+    """Defence in depth. The goal service refuses a mid-plan revision while
+    weekly care can still release (exception Slice 1 / Renewal Slice 1), so
+    the changed-version STATE is reproduced directly: the release must still
+    refuse before any write."""
+    from pilot_backend.domain.goals import EditType, GoalVersion
+    from pilot_backend.domain.roles import ActorRole
+
+    goal = a.repos.clinical_goals.get_by_id(a.goal.clinical_goal_id)
+    previous = a.repos.goal_versions.get_by_id(goal.current_version_id)
+    version = GoalVersion.create(
+        GoalRef(GoalKind.CLINICAL, a.goal.clinical_goal_id),
+        previous.version_number + 1,
+        "Help {child} combine two words during play.", EditType.MODIFIED,
+        actor_id="prov_fixture", actor_role=ActorRole.PROVIDER,
+        reason="clinician reworded between weeks",
+        supersedes_version_id=previous.version_id)
+    a.repos.goal_versions.append(version)
+    a.repos.clinical_goals.update(goal.with_current_version(version.version_id))
     cycles_before = len(a.docs("pilot_weekly_cycles"))
     with pytest.raises(ClinicalBoundaryRefused):
         a.release(WEEK_TWO_DAY)

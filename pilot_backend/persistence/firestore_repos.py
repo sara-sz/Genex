@@ -42,9 +42,11 @@ from ..domain.adaptation_decision import WeeklyAdaptationDecision
 from ..domain.developmental_ladder import (
     BridgeBaselineAnswers,
     DevelopmentalMovement,
+    DevelopmentalClosingEvaluation,
     DevelopmentalReviewResolution,
     DevelopmentalPlacement,
     developmental_movement_id,
+    developmental_closing_evaluation_id,
     developmental_review_resolution_id,
     developmental_placement_id,
 )
@@ -1430,6 +1432,30 @@ class FirestoreDevelopmentalReviewResolutionRepository(_BaseRepo):
         return self._query("placement_id", placement_id)
 
 
+class FirestoreDevelopmentalClosingEvaluationRepository(_BaseRepo):
+    """Renewal Slice 1. ONE closing evaluation per placed plan (id derived
+    from the placement). Create-only: written with its audit event in one
+    transaction, so a replay or racing identical request collides."""
+
+    record_type = "developmental_closing_evaluation"
+    model = DevelopmentalClosingEvaluation
+
+    def create(self, evaluation: DevelopmentalClosingEvaluation
+               ) -> DevelopmentalClosingEvaluation:
+        return self._create(evaluation.evaluation_id, evaluation)
+
+    def find_for_placement(self, placement_id: str
+                           ) -> Optional[DevelopmentalClosingEvaluation]:
+        try:
+            return self._get(developmental_closing_evaluation_id(placement_id))
+        except RecordNotFound:
+            return None
+
+    def list_for_child(self, child_id: str
+                       ) -> List[DevelopmentalClosingEvaluation]:
+        return self._query("child_id", child_id)
+
+
 class _PeriodScopedRepo(_BaseRepo):
     """Records belonging to exactly one monitoring period."""
 
@@ -1707,6 +1733,8 @@ class FirestoreRepositories:
             FirestoreDevelopmentalMovementRepository(store)
         self.developmental_review_resolutions = \
             FirestoreDevelopmentalReviewResolutionRepository(store)
+        self.developmental_closing_evaluations = \
+            FirestoreDevelopmentalClosingEvaluationRepository(store)
         self.rtm_episodes = FirestoreRTMEpisodeRepository(store)
         self.rtm_periods = FirestoreRTMPeriodRepository(store)
         self.rtm_technologies = FirestoreRTMTechnologyRepository(store)

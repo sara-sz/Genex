@@ -809,6 +809,17 @@ def test_p0b2a_accelerated_rehearsal(firestore_client, parent_on_path,
     assert s == 200, b
     assert not rows(rt, "pilot_developmental_placements", focus_plan_id=jan), \
         "nothing carried before the clinician confirms"
+    # Renewal Slice 1: no proposal (and no placement) until the incumbent's
+    # final week is judged by the closing evaluation.
+    s, v = start_view(http, M)
+    assert v["proposal_basis"] == "previous_plan" and \
+        v["proposed_step_key"] is None, v
+    s, b = http("POST", f"/pilot/monthly-plans/{jan}/developmental-placement",
+                M.pr, {"step_key": "step_3"})
+    assert s == 403, "never confirmed before the closing evaluation"
+    s, b = http("POST", f"/pilot/monthly-plans/{M.plan}/closing-evaluation",
+                M.pr)
+    assert s == 200, b
     s, v = start_view(http, M)
     assert v["proposal_basis"] == "previous_plan", v["proposal_basis"]
     assert v["proposed_step_key"] == "step_3"          # M's final node (B2)

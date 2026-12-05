@@ -583,6 +583,9 @@ def test_route_table_and_apisurface_cannot_disagree():
         "/pilot/monthly-plans/{focus_plan_id}/developmental-placement": False,
         # Therapist exception Slice 1. Protected; provider-only in the service.
         "/pilot/developmental-reviews/{movement_id}/resolution": False,
+        # Renewal Slice 1. Protected; provider-only in the service.
+        "/pilot/children/{child_id}/plan-review": False,
+        "/pilot/monthly-plans/{focus_plan_id}/closing-evaluation": False,
     }
 
 

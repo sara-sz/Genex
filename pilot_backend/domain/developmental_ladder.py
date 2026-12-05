@@ -83,6 +83,12 @@ BRIDGE_BASELINE_PREFIX = "bbas"
 DEVELOPMENTAL_PLACEMENT_PREFIX = "dplc"
 DEVELOPMENTAL_MOVEMENT_PREFIX = "dmov"
 DEVELOPMENTAL_REVIEW_RESOLUTION_PREFIX = "drsl"
+DEVELOPMENTAL_CLOSING_EVALUATION_PREFIX = "dcev"
+
+#: Renewal Slice 1. Recorded on every closing evaluation. Its own version for
+#: the same reason as REVIEW_RESOLUTION_RULE_VERSION: P0B2A_RULE_VERSION is
+#: validated by every stored placement and movement and must not move.
+CLOSING_EVALUATION_RULE_VERSION = "developmental-closing-evaluation-2026.12-r1"
 
 #: The baseline prompt, shown with each bridge's own workbook wording.
 BASELINE_PROMPT = "Right now, does this describe your child?"
@@ -871,6 +877,108 @@ class DevelopmentalReviewResolution:
             resolved_by_actor_id=actor_id, resolved_at=now or utc_now())
 
 
+# ---------------------------------------------------------------------------
+# Closing developmental evaluation (Renewal Slice 1)
+# ---------------------------------------------------------------------------
+
+
+def developmental_closing_evaluation_id(placement_id: str) -> str:
+    """One closing evaluation per placed plan, ever (create-only)."""
+    return _derived(DEVELOPMENTAL_CLOSING_EVALUATION_PREFIX, placement_id)
+
+
+@dataclass(frozen=True)
+class DevelopmentalClosingEvaluation:
+    """What the FINAL released week's feedback says, for the successor ONLY.
+
+    A plan's weekly feedback is judged when the NEXT week is built, so a
+    plan's last week is never judged by the weekly path. This record judges
+    it once, at renewal, by the SAME rule (`evaluate_movement`, P0-B1's
+    evidence threshold, consumed-evidence guard, the same ladder) — and moves
+    nothing. It is a SIDECAR, not a movement: it is not folded by
+    `current_node`, creates no week, alters no snapshot and consumes nothing.
+    The incumbent ends at its actual released step (`source_step_*`); the
+    successor is only PROPOSED `proposed_step_*`, which the clinician must
+    confirm or replace.
+
+    `outcome` reuses `MovementOutcome` as a description of the evidence:
+    MOVED means "the rule would move one adjacent step", so the proposal is
+    that step; NO_MOVE and REQUIRES_CLINICIAN_REVIEW propose the source step.
+    """
+
+    evaluation_id: str
+    child_id: str
+    focus_plan_id: str
+    placement_id: str
+    source_cycle_id: str
+    ladder_ref: str
+    outcome: MovementOutcome
+    reason: MovementReason
+    direction: str                      # "up" | "down" | ""
+    source_step_ref: str
+    source_step_index: int
+    proposed_step_ref: str
+    proposed_step_index: int
+    evidence_event_ids: Tuple[str, ...]
+    trigger_activity_refs: Tuple[str, ...]
+    evaluated_by_actor_id: str
+    evaluated_at: datetime = field(default_factory=utc_now)
+    rule_version: str = CLOSING_EVALUATION_RULE_VERSION
+    schema_version: str = SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        for name in ("evidence_event_ids", "trigger_activity_refs"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
+        if self.evaluation_id != developmental_closing_evaluation_id(
+                self.placement_id):
+            raise LadderError("closing evaluation id must derive from its "
+                              "placement")
+        if self.rule_version != CLOSING_EVALUATION_RULE_VERSION:
+            raise LadderError("unexpected closing evaluation rule version")
+        if self.reason not in _OUTCOME_REASONS[self.outcome] or \
+                self.reason is MovementReason.AWAITING_CLINICIAN_REVIEW:
+            # The closing evaluation runs only with ZERO pending review items,
+            # so it can never be a hold.
+            raise LadderError("reason is not valid for a closing evaluation")
+        if not (self.evaluated_by_actor_id or "").strip():
+            raise LadderError("a closing evaluation names its clinician")
+        step = self.proposed_step_index - self.source_step_index
+        if self.outcome is MovementOutcome.MOVED:
+            if abs(step) != 1 or self.proposed_step_ref == self.source_step_ref:
+                raise LadderError("a proposed move is exactly one adjacent step")
+            if self.direction != ("up" if step > 0 else "down"):
+                raise LadderError("the direction disagrees with the step")
+            if (self.reason is MovementReason.REPEATED_TOO_EASY) != (step > 0):
+                raise LadderError("too easy proposes up; too hard proposes down")
+            if len(self.evidence_event_ids) < 2:
+                raise LadderError("a proposed move cites two observations")
+        elif step != 0 or self.proposed_step_ref != self.source_step_ref:
+            raise LadderError("without a move the proposal is the source step")
+
+    @staticmethod
+    def create(*, placement: DevelopmentalPlacement,
+               ladder: DevelopmentalLadder, source_cycle_id: str,
+               evaluation: MovementEvaluation, actor_id: str,
+               now: Optional[datetime] = None
+               ) -> "DevelopmentalClosingEvaluation":
+        source = ladder.node(evaluation.node_before_ref)
+        proposed = ladder.node(evaluation.node_after_ref)
+        return DevelopmentalClosingEvaluation(
+            evaluation_id=developmental_closing_evaluation_id(
+                placement.placement_id),
+            child_id=placement.child_id, focus_plan_id=placement.focus_plan_id,
+            placement_id=placement.placement_id,
+            source_cycle_id=source_cycle_id, ladder_ref=ladder.ladder_ref,
+            outcome=evaluation.outcome, reason=evaluation.reason,
+            direction=evaluation.direction,
+            source_step_ref=source.node_ref, source_step_index=source.index,
+            proposed_step_ref=proposed.node_ref,
+            proposed_step_index=proposed.index,
+            evidence_event_ids=evaluation.evidence_event_ids,
+            trigger_activity_refs=evaluation.trigger_activity_refs,
+            evaluated_by_actor_id=actor_id, evaluated_at=now or utc_now())
+
+
 def ladder_from_artifact(body: Mapping) -> DevelopmentalLadder:
     """Build (and so fully validate) a ladder from an artifact body."""
     try:
@@ -902,7 +1010,10 @@ __all__ = [
     "BASELINE_PROMPT",
     "BaselineStatus",
     "ClinicianReviewItem",
+    "CLOSING_EVALUATION_RULE_VERSION",
+    "DevelopmentalClosingEvaluation",
     "DevelopmentalReviewResolution",
+    "developmental_closing_evaluation_id",
     "REVIEW_REASONS",
     "REVIEW_RESOLUTION_RULE_VERSION",
     "ReviewResolutionAction",

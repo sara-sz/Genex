@@ -131,6 +131,10 @@ COLLECTIONS: Mapping[str, str] = {
     # the movement itself is never widened or rewritten.
     "developmental_review_resolution":
         "pilot_developmental_review_resolutions",
+    # Renewal Slice 1. ONE closing evaluation per placed plan, judging the
+    # final released week's feedback for the successor's PROPOSAL only.
+    "developmental_closing_evaluation":
+        "pilot_developmental_closing_evaluations",
     # 0.4F RTM evidence. An episode and a period are separate collections
     # because they have separate lifetimes: a month ending must not be able
     # to reach an episode row at all.

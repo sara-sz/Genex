@@ -38,6 +38,7 @@ from ..domain.developmental_ladder import (
     BridgeAnswer,
     BridgeBaselineAnswers,
     DevelopmentalLadder,
+    DevelopmentalClosingEvaluation,
     DevelopmentalPlacement,
     DevelopmentalReviewResolution,
     Direction,
@@ -50,6 +51,7 @@ from ..domain.developmental_ladder import (
     StartReason,
     clinician_review_item,
     developmental_placement_id,
+    evaluate_movement,
     placement_source_for,
     propose_placement,
     propose_start,
@@ -81,6 +83,11 @@ class PlacementStateMismatch(RecalibrationError):
 
 class ReviewResolutionRefused(RecalibrationError):
     """A review item cannot be resolved as asked. PHI-safe constant 403."""
+
+
+class ClosingEvaluationRefused(RecalibrationError):
+    """Renewal Slice 1: the closing evaluation cannot be recorded (renewal not
+    open, review items pending, no placement...). PHI-safe constant 403."""
 
 
 #: Provider-facing review status. Derived on read, never stored: an item on a
@@ -277,11 +284,20 @@ class DevelopmentalRecalibrationService:
         self._require_provider(principal, child_id)
         self.ladder_goal(principal, child_id)
         latest = self._latest_answers(child_id, ladder)
-        previous = self._previous_placement(child_id, excluding_plan_id="")
+        previous, final_ref, _evaluation = self._successor_basis(
+            child_id, excluding_plan_id="")
         proposal = propose_placement(
             ladder, baseline_answers=latest.parsed() if latest else None,
-            previous_final_node_ref=(self.current_node(previous, None).node_ref
-                                     if previous else None))
+            previous_final_node_ref=final_ref)
+        if previous is not None and final_ref is None:
+            # Renewal Slice 1: a previous plan exists but its closing
+            # evaluation does not yet — the proposal is the PREVIOUS PLAN's,
+            # just not available. Never fall back to a stale baseline.
+            from ..domain.developmental_ladder import (  # noqa: WPS433
+                PlacementProposal,
+            )
+            proposal = PlacementProposal(ProposalBasis.PREVIOUS_PLAN, None,
+                                         proposal.baseline)
         automatic = sorted({tuple(sorted((ladder.node(a).index,
                                           ladder.node(b).index)))
                             for a, b in ladder.transitions})
@@ -406,12 +422,15 @@ class DevelopmentalRecalibrationService:
         so a superseded rating is never presented as current. No free text:
         the Pilot stores only a reference to any note, and it is not read.
         """
-        events = self._repos.observation_events.list_for_cycle(
-            movement.from_cycle_id)
+        return self.evidence_rows(movement.from_cycle_id,
+                                  movement.evidence_event_ids)
+
+    def evidence_rows(self, cycle_id: str, event_ids) -> List[Dict[str, Any]]:
+        """Categories-only rows for `event_ids` of one week (see above)."""
+        events = self._repos.observation_events.list_for_cycle(cycle_id)
         by_id = {e.event_id: e for e in events}
         current = {e.event_id for e in current_observations(tuple(events))}
-        snapshots = self._repos.weekly_plan_snapshots.list_for_cycle(
-            movement.from_cycle_id)
+        snapshots = self._repos.weekly_plan_snapshots.list_for_cycle(cycle_id)
         titles = {}
         if snapshots:
             for a in snapshots[0].document().get("activities") or ():
@@ -419,7 +438,7 @@ class DevelopmentalRecalibrationService:
                 titles[str(a.get("activity_instance_ref", ""))] = \
                     content.get("title")
         rows = []
-        for event_id in movement.evidence_event_ids:
+        for event_id in event_ids:
             e = by_id.get(event_id)
             if e is None:
                 continue
@@ -542,9 +561,38 @@ class DevelopmentalRecalibrationService:
 
     def _previous_placement(self, child_id: str, *, excluding_plan_id: str):
         """The child's most recent placement on ANOTHER plan, or None."""
-        rows = [p for p in self._repos.developmental_placements.list_for_child(
-            child_id) if p.focus_plan_id != excluding_plan_id]
+        rows = []
+        for p in self._repos.developmental_placements.list_for_child(child_id):
+            if p.focus_plan_id == excluding_plan_id:
+                continue
+            plan = self._repos.focus_plans.get_by_id(p.focus_plan_id)
+            # Renewal Slice 1: only a plan a clinician ACTIVATED is a previous
+            # plan; another placed draft never feeds a proposal.
+            if plan.activated_at is not None:
+                rows.append(p)
         return rows[-1] if rows else None
+
+    def _successor_basis(self, child_id: str, *, excluding_plan_id: str):
+        """(previous placement, the node to propose from, its evaluation).
+
+        Renewal Slice 1. While the previous plan is still ACTIVE its proposal
+        comes ONLY from its closing evaluation — the stable end-of-plan
+        judgement — and is None until that exists (placement is then
+        refused). A previous plan that was closed BEFORE this slice has no
+        evaluation and keeps the P0-B2a rule: its final derived node.
+        """
+        previous = self._previous_placement(child_id,
+                                            excluding_plan_id=excluding_plan_id)
+        if previous is None:
+            return None, None, None
+        evaluation = self._repos.developmental_closing_evaluations \
+            .find_for_placement(previous.placement_id)
+        if evaluation is not None:
+            return previous, evaluation.proposed_step_ref, evaluation
+        plan = self._repos.focus_plans.get_by_id(previous.focus_plan_id)
+        if plan.state is MonthlyPlanState.ACTIVE:
+            return previous, None, None
+        return previous, self.current_node(previous, None).node_ref, None
 
     def place(self, principal, focus_plan_id: str, step_key: str
               ) -> DevelopmentalPlacement:
@@ -578,12 +626,19 @@ class DevelopmentalRecalibrationService:
             raise PlacementRefused("a plan with weeks cannot be placed")
 
         latest = self._latest_answers(plan.child_id, ladder)
-        previous = self._previous_placement(plan.child_id,
-                                            excluding_plan_id=focus_plan_id)
+        previous, final_ref, evaluation = self._successor_basis(
+            plan.child_id, excluding_plan_id=focus_plan_id)
+        if previous is not None and evaluation is None:
+            prev_plan = self._repos.focus_plans.get_by_id(
+                previous.focus_plan_id)
+            if prev_plan.state is MonthlyPlanState.ACTIVE:
+                # Renewal Slice 1: never confirmed early. The current plan may
+                # still move, and its final week has not been judged yet.
+                raise PlacementRefused(
+                    "the current plan's closing evaluation comes first")
         proposal = propose_placement(
             ladder, baseline_answers=latest.parsed() if latest else None,
-            previous_final_node_ref=(self.current_node(previous, None).node_ref
-                                     if previous else None))
+            previous_final_node_ref=final_ref)
         placement = DevelopmentalPlacement(
             placement_id=developmental_placement_id(focus_plan_id),
             child_id=plan.child_id, focus_plan_id=focus_plan_id,
@@ -686,6 +741,116 @@ class DevelopmentalRecalibrationService:
             node = ladder.node(movement.node_after_ref)
         return node
 
+    # -- Renewal Slice 1 ----------------------------------------------------
+
+    def pending_review_count(self, placement) -> int:
+        """Unresolved review items of the WHOLE plan (every week)."""
+        return sum(
+            1 for m in self._repos.developmental_movements.list_for_placement(
+                placement.placement_id)
+            if m.outcome is MovementOutcome.REQUIRES_CLINICIAN_REVIEW
+            and self._repos.developmental_review_resolutions.find_for_movement(
+                m.movement_id) is None)
+
+    def horizon(self, plan):
+        from .governing_plan import release_horizon  # noqa: WPS433
+        return release_horizon(
+            plan, self._repos.weekly_cycles.list_for_plan(plan.focus_plan_id),
+            now=self._now())
+
+    def closing_inputs(self, principal, plan, placement):
+        """(final released cycle, evaluation) — pure; writes nothing.
+
+        The final released week's CURRENT observations through P0-B1's policy
+        (different practice dates, superseded rows excluded), then the SAME
+        `evaluate_movement` from the plan's actual ending step, with the same
+        consumed-evidence guard. Never a hold: callers require zero pending
+        review items first.
+        """
+        from ..weekly.repeated_signal_policy import (  # noqa: WPS433
+            RepeatedSignalPolicyError,
+            decide as decide_adaptation,
+        )
+        ladder = self._require_ladder()
+        released = sorted(
+            (c for c in self._repos.weekly_cycles.list_for_plan(
+                plan.focus_plan_id) if c.is_released),
+            key=lambda c: c.sequence_in_month)
+        if not released:
+            raise ClosingEvaluationRefused("the plan released no week")
+        final = released[-1]
+        ending = self.current_node(placement, None)
+        try:
+            policy = decide_adaptation(
+                self._weekly.list_alignments(principal, final.cycle_id),
+                self._weekly.list_observations(principal, final.cycle_id))
+        except RepeatedSignalPolicyError as exc:
+            raise ClosingEvaluationRefused(str(exc)) from exc
+        evaluation = evaluate_movement(
+            ladder, ending.node_ref, policy.decisions,
+            consumed_event_ids=self.consumed_evidence(
+                placement, excluding_cycle_id=""))
+        return final, evaluation
+
+    def closing_readiness(self, plan, placement) -> Optional[str]:
+        """None when a closing evaluation may be recorded, else why not."""
+        if plan.state is not MonthlyPlanState.ACTIVE:
+            return "plan_not_active"
+        if not self.horizon(plan).renewal_open:
+            return "renewal_not_open"
+        if self.pending_review_count(placement):
+            return "pending_reviews"
+        return None
+
+    def record_closing_evaluation(self, principal, focus_plan_id: str, *,
+                                  request_id: str = ""
+                                  ) -> DevelopmentalClosingEvaluation:
+        """The managing clinician freezes the end-of-plan judgement.
+
+        Create-only on an id derived from the placement, with its audit event
+        in one transaction (the placement's pattern). An identical retry
+        returns the stored record. Writes nothing to the plan, its weeks, its
+        snapshots or its movements, and consumes no evidence.
+        """
+        self._require_ladder()
+        plan = self._plans.get_plan(principal, focus_plan_id)
+        self._require_provider(principal, plan.child_id)
+        placement = self._repos.developmental_placements.find_for_plan(
+            focus_plan_id)
+        if placement is None:
+            raise ClosingEvaluationRefused("this plan has no developmental step")
+        existing = self._repos.developmental_closing_evaluations \
+            .find_for_placement(placement.placement_id)
+        if existing is not None:
+            return existing
+        blocked = self.closing_readiness(plan, placement)
+        if blocked:
+            raise ClosingEvaluationRefused(blocked)
+        final, evaluation = self.closing_inputs(principal, plan, placement)
+        record = DevelopmentalClosingEvaluation.create(
+            placement=placement, ladder=self._ladder,
+            source_cycle_id=final.cycle_id, evaluation=evaluation,
+            actor_id=principal.application_id, now=self._now())
+        event = closing_evaluation_audit_event(record, principal,
+                                               request_id=request_id)
+
+        def _write(store):
+            tx = type(self._repos)(store)
+            tx.developmental_closing_evaluations.create(record)
+            tx.audit_events.append(event)
+
+        try:
+            self._repos.store.run_in_transaction(_write)
+            return record
+        except Exception:  # noqa: BLE001 - resolved by reading the outcome
+            raced = self._repos.developmental_closing_evaluations \
+                .find_for_placement(placement.placement_id)
+            if raced is None:
+                raise ClosingEvaluationRefused(
+                    "the closing evaluation could not be saved; try again"
+                ) from None
+            return raced
+
     def consumed_evidence(self, placement, *, excluding_cycle_id: str
                           ) -> Tuple[str, ...]:
         """Every observation an EARLIER move already used."""
@@ -735,6 +900,47 @@ def placement_audit_event(placement: DevelopmentalPlacement, principal):
         placement.placement_id))
 
 
+def closing_evaluation_audit_event_id(evaluation_id: str) -> str:
+    import hashlib  # noqa: WPS433
+    digest = hashlib.sha256(
+        f"developmental_closing_evaluation_audit|{evaluation_id}".encode(
+            "utf-8"))
+    return f"audt_{digest.hexdigest()[:32]}"
+
+
+def closing_evaluation_audit_event(evaluation, principal, *,
+                                   request_id: str = ""):
+    """The ONE audit event for a closing evaluation. Opaque provenance."""
+    from dataclasses import replace  # noqa: WPS433
+
+    from ..audit.events import AuditAction, AuditEvent, AuditResult  # noqa
+
+    event = AuditEvent.build(
+        AuditAction.DEVELOPMENTAL_CLOSING_EVALUATED, AuditResult.SUCCESS,
+        "developmental_closing_evaluation",
+        resource_id=evaluation.evaluation_id, child_id=evaluation.child_id,
+        actor_application_id=principal.application_id,
+        actor_auth_subject=getattr(principal, "auth_subject", None),
+        actor_role=principal.role, request_id=request_id,
+        metadata={
+            "closing_evaluation_id": evaluation.evaluation_id,
+            "placement_id": evaluation.placement_id,
+            "focus_plan_id": evaluation.focus_plan_id,
+            "cycle_id": evaluation.source_cycle_id,
+            "evaluation_outcome": evaluation.outcome.value,
+            "evaluation_reason": evaluation.reason.value,
+            "attempted_direction": evaluation.direction,
+            "step_before_ref": evaluation.source_step_ref,
+            "step_before_index": evaluation.source_step_index,
+            "step_after_ref": evaluation.proposed_step_ref,
+            "step_after_index": evaluation.proposed_step_index,
+            "rule_version": evaluation.rule_version,
+        },
+        now=evaluation.evaluated_at)
+    return replace(event, event_id=closing_evaluation_audit_event_id(
+        evaluation.evaluation_id))
+
+
 def review_resolution_audit_event_id(resolution_id: str) -> str:
     import hashlib  # noqa: WPS433
     digest = hashlib.sha256(
@@ -778,6 +984,9 @@ def review_resolution_audit_event(resolution: DevelopmentalReviewResolution,
 
 
 __all__ = [
+    "ClosingEvaluationRefused",
+    "closing_evaluation_audit_event",
+    "closing_evaluation_audit_event_id",
     "DevelopmentalRecalibrationService",
     "REVIEW_CLOSED_BY_RENEWAL",
     "REVIEW_PENDING",
