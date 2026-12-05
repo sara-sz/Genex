@@ -102,7 +102,11 @@ CLAIM_TOKEN_BYTES = 32
 #: can only ever be at or below the real limit.
 CLAIM_TTL_SECONDS = 600
 
-DEFAULT_TIMEOUT_SECONDS = 10
+#: Parent -> Pilot request timeout. 30 s, not 10: the Pilot service scales to
+#: zero and a cold start takes ~17 s on staging, so a 10 s client gave up on
+#: every first call after idle even though the Pilot went on to commit. The
+#: Pilot service allows 60 s per request; this stays well inside it.
+DEFAULT_TIMEOUT_SECONDS = 30
 
 
 class ClaimNotConfigured(Exception):
@@ -114,11 +118,15 @@ class ClaimPairingForbidden(Exception):
 
 
 class ClaimUnavailable(Exception):
-    """The Pilot could not be reached or refused transiently. RETRYABLE.
+    """The Pilot could not be reached, timed out, or refused transiently.
+    RETRYABLE.
 
-    A retry mints a NEW token rather than re-registering the old one, which is
-    correct: nothing was handed to the browser, so the unregistered token is
-    simply discarded and can never be redeemed.
+    This does NOT mean nothing was written. On a timeout the Pilot may already
+    have registered the claim digest after this client gave up. That is safe:
+    the raw token was never handed to the browser, so the registered claim can
+    never be redeemed and simply expires (CLAIM_TTL_SECONDS). A retry mints a
+    NEW token rather than re-registering the old one, and redemption links at
+    most one child per Parent session.
     """
 
 

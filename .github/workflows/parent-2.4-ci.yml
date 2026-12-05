@@ -2352,6 +2352,13 @@ jobs:
         # fake-token maps.
         run: python -m pytest tests/test_parent_24_session_handoff.py -q
 
+      - name: Parent -> Pilot cold-start tolerance (30 s client timeouts)
+        # Pre-Pilot hardening: the Pilot bootstrap/projection services scale
+        # to zero (~17 s cold start). Drives each client's REAL `requests`
+        # path against a local server that commits first and answers late.
+        # Includes two real 12 s waits.
+        run: python -m pytest tests/test_parent_24_cold_start_timeouts.py -q
+
       - name: The functional baseline engine is NOT test-only
         # The regression this slice exists to prevent recurring.
         #

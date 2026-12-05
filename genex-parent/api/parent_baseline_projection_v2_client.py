@@ -115,7 +115,11 @@ BODY_KEYS: Tuple[str, ...] = (
     "band_totals",
 )
 
-DEFAULT_TIMEOUT_SECONDS = 10
+#: Parent -> Pilot request timeout. 30 s, not 10: the Pilot service scales to
+#: zero and a cold start takes ~17 s on staging, so a 10 s client gave up on
+#: every first call after idle even though the Pilot went on to commit. The
+#: Pilot service allows 60 s per request; this stays well inside it.
+DEFAULT_TIMEOUT_SECONDS = 30
 
 
 def projection_v2_config(env: Optional[Mapping[str, str]] = None

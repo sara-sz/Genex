@@ -3689,7 +3689,10 @@ async def session_baseline_projection(
       501 projection_not_configured     — this deployment may not project
       403 projection_pairing_forbidden  — declared pairing is not permitted
       422 projection_rejected           — the Pilot refused it on its merits
-      503 projection_unavailable        — retryable; nothing was written
+      503 projection_unavailable        — retryable; the Pilot MAY already have
+                                          stored it (a timeout after commit). An
+                                          identical retry is idempotent and returns
+                                          the stored projection (created: false)
     """
     doc = _require_session(auth.uid, session_id)
 
@@ -4045,7 +4048,10 @@ async def session_baseline_v2_projection(
       501 projection_not_configured     — this deployment may not project v2
       403 projection_pairing_forbidden  — declared pairing is not permitted
       422 projection_rejected           — the Pilot refused it on its merits
-      503 projection_unavailable        — retryable; nothing was written
+      503 projection_unavailable        — retryable; the Pilot MAY already have
+                                          stored it (a timeout after commit). An
+                                          identical retry is idempotent and returns
+                                          the stored projection (created: false)
     """
     doc = _require_session(auth.uid, session_id)
 
@@ -4126,7 +4132,10 @@ async def session_pilot_claim(
       501 claim_not_configured          - this deployment may not mint claims
       403 claim_pairing_forbidden       - declared pairing is not permitted
       422 claim_rejected                - the Pilot refused it on its merits
-      503 claim_unavailable             - retryable; nothing was handed out
+      503 claim_unavailable             - retryable; no token was handed out. The
+                                          Pilot MAY already have registered an
+                                          unredeemable claim (a timeout after
+                                          commit); it expires. A retry mints a new one
     """
     # Ownership proof. This is the whole authorization for the capability, and
     # it happens in Parent's OWN directory where the uid is meaningful.
