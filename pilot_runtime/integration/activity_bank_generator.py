@@ -112,6 +112,24 @@ BUCKET_REUSE_APPROVED: Dict[str, str] = {
     "expressive_vocabulary_growth": "expressive_word",
 }
 
+#: Why a card listed below is not reused, recorded verbatim in provenance.
+BUCKET_REUSE_EXCLUSION_REASON = (
+    "two-word / next-step activity: must not be reused in the single-word pool")
+
+#: Founder-approved pre-Pilot content fix (2026-12): cards of an APPROVED
+#: bucket that are nevertheless NOT reused, because their own text targets the
+#: next developmental step (two-word phrases) rather than single words.
+#:
+#: Keyed by the content-addressed `activity_template_id`, never by a family
+#: name (the no-mirror gate confines family identifiers to the two constants
+#: above), so each entry names ONE exact card text. Fails closed: if an id no
+#: longer matches a bucket card, or its title differs, the build refuses rather
+#: than silently excluding nothing.
+BUCKET_REUSE_EXCLUDED: Dict[str, str] = {
+    "atpl1:13a4fd9b1e557d877381cc41fed5098c": "Paint Choice Words",
+    "atpl1:5e054d694dcf6b0e700951eb4c2ebe8d": "Two-Word Choice Game",
+}
+
 ARTIFACT_RELPATH = "pilot_runtime/data/activity_bank_talking_v1.json"
 REVIEWED_CARDS_RELPATH = "pilot_runtime/data/reviewed_cards"
 
@@ -274,6 +292,7 @@ def build_artifact(parent_root: Optional[Path] = None,
 
     templates: Dict[str, ActivityTemplate] = {}
     rejected: List[Dict[str, Any]] = []
+    excluded_seen: Dict[str, ActivityTemplate] = {}
     by_family: Dict[str, List[str]] = {}
 
     def _record(template: Optional[ActivityTemplate]) -> None:
@@ -322,9 +341,23 @@ def build_artifact(parent_root: Optional[Path] = None,
             # own tier order.
             continue
         for card in engine._BUCKET_VARIANTS.get(approved_bucket, ()):
-            _record(_admit(dict(card), family, "bucket_curated",
-                           f"_BUCKET_VARIANTS[{approved_bucket}]", validator,
-                           rejected))
+            template = _admit(dict(card), family, "bucket_curated",
+                              f"_BUCKET_VARIANTS[{approved_bucket}]", validator,
+                              rejected)
+            if template is not None and \
+                    template.activity_template_id in BUCKET_REUSE_EXCLUDED:
+                expected = BUCKET_REUSE_EXCLUDED[template.activity_template_id]
+                if template.title != expected:
+                    raise ActivityBankBuildError(
+                        f"excluded template {template.activity_template_id} "
+                        f"is titled {template.title!r}, not {expected!r}")
+                excluded_seen[template.activity_template_id] = template
+                continue
+            _record(template)
+    stale = sorted(set(BUCKET_REUSE_EXCLUDED) - set(excluded_seen))
+    if stale:
+        raise ActivityBankBuildError(
+            f"recorded bucket exclusions match no bucket card: {stale}")
 
     # -- clinician-reviewed cards ------------------------------------------
     reviewed_files: Dict[str, str] = {}
@@ -354,6 +387,11 @@ def build_artifact(parent_root: Optional[Path] = None,
             # The explicit allowlist, recorded so the approval is auditable from
             # the artifact rather than only from the generator's source.
             "bucket_reuse_approved": dict(sorted(BUCKET_REUSE_APPROVED.items())),
+            # The founder-approved exclusions, each with its title and reason.
+            "bucket_reuse_excluded": {
+                template_id: {"title": title,
+                              "reason": BUCKET_REUSE_EXCLUSION_REASON}
+                for template_id, title in sorted(BUCKET_REUSE_EXCLUDED.items())},
             # Stated as data so a reader does not have to trust the docstring.
             "llm_used": False,
         },
@@ -368,6 +406,18 @@ def build_artifact(parent_root: Optional[Path] = None,
             "rejected": len(rejected),
         },
         "rejected_cards": rejected,
+        # Retired from future selection, but kept as IMMUTABLE HISTORICAL
+        # METADATA so an already-released week that used one can still be
+        # interpreted (its theme, for the change-theme rule). Never served,
+        # never selectable, never carried.
+        "retired_templates": {
+            template_id: {
+                "activity_family_ref": template.activity_family_ref,
+                "title": template.title,
+                "theme": template.theme,
+                "reason": BUCKET_REUSE_EXCLUSION_REASON,
+            }
+            for template_id, template in sorted(excluded_seen.items())},
         "templates": {
             tid: {
                 "activity_family_ref": t.activity_family_ref,

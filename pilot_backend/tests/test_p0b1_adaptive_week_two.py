@@ -596,21 +596,33 @@ def test_change_theme_refuses_rather_than_repeat_the_disengaged_theme():
 
 
 def test_change_theme_excludes_an_unused_card_that_shares_last_weeks_theme():
-    """The reviewed bank has exactly one shared theme in these families —
-    two `expressive_vocabulary_growth` cards are both "two-word carrier
-    phrase". With one of them disengaged last week, the OTHER is unused and
+    """With one card disengaged last week, an UNUSED card sharing its theme
     would be a fresh candidate, so only the theme rule can keep it out.
 
     Added after a mutation (theme exclusion removed) survived the composition
     tests: Week 1's real themes are all unique, so they could not tell.
+
+    The reviewed bank's only shared vocabulary theme was "two-word carrier
+    phrase" (More Please Routine + Two-Word Choice Game). Two-Word Choice Game
+    is now excluded as next-step content, so the sibling is BUILT from another
+    real vocabulary card with only its theme changed — a genuine,
+    content-addressed template — and the rule is exercised exactly as before.
     """
-    pool = StaticActivityBank().templates_for_families(
-        ("expressive_vocabulary_growth",))
-    sharing = sorted(t.activity_template_id for t in pool
-                     if " ".join(t.theme.split()).casefold()
-                     == "two-word carrier phrase")
-    assert len(sharing) == 2, "fixture assumption about the reviewed bank"
-    disengaged, sibling = sharing
+    pool = list(StaticActivityBank().templates_for_families(
+        ("expressive_vocabulary_growth",)))
+    norm = lambda text: " ".join(text.split()).casefold()  # noqa: E731
+    assert len({norm(t.theme) for t in pool}) == len(pool), \
+        "the reviewed vocabulary bank now has no shared theme"
+    real = sorted(pool, key=lambda t: t.activity_template_id)
+    disengaged_template, donor = real[0], real[1]
+    sibling_template = ActivityTemplate.build(
+        activity_family_ref=donor.activity_family_ref,
+        source_tier=donor.source_tier, source_pool_ref=donor.source_pool_ref,
+        card={**donor.as_card(), "theme": disengaged_template.theme})
+    pool.append(sibling_template)
+    disengaged = disengaged_template.activity_template_id
+    sibling = sibling_template.activity_template_id
+    shared_theme = norm(disengaged_template.theme)
     decision = ActivityAdaptationDecision(
         activity_identity_ref=disengaged,
         branch=AdaptationBranch.CHANGE_THEME,
@@ -622,7 +634,7 @@ def test_change_theme_excludes_an_unused_card_that_shares_last_weeks_theme():
         pool=pool, slots=len(pool))
     assert sibling not in selection.selected_template_ids
     assert disengaged not in selection.selected_template_ids
-    assert selection.excluded_themes == ("two-word carrier phrase",)
+    assert selection.excluded_themes == (shared_theme,)
 
     # Without a CHANGE_THEME decision the sibling IS eligible variation.
     maintained = select_week_templates(

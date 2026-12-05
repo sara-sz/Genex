@@ -694,7 +694,10 @@ class WeekOneReleaseService:
             selection = select_week_templates(
                 decisions=sel_decisions,
                 previous_template_ids=sel_previous,
-                pool=sel_pool, slots=slots)
+                pool=sel_pool, slots=slots,
+                # Historical metadata for templates retired since last week.
+                retired_themes=getattr(
+                    self._bank, "retired_template_themes", dict)())
             verify_reviewed_and_bounded(selection.selected_template_ids,
                                         sel_pool, sel_families)
         except AdaptiveSelectionError as exc:

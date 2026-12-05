@@ -87,9 +87,11 @@ SENTENCE = "two_word_phrases"
 
 #: Measured, then pinned. 13 curated cards exist in the `expressive_word`
 #: bucket; one ("Action Word Match") is REJECTED by Parent's validator for
-#: naming a motor action, leaving 12. Plus 6 founder-approved reviewed cards
-#: for `two_word_phrases`.
-EXPECTED_VOCAB = 12
+#: naming a motor action, and two ("Paint Choice Words", "Two-Word Choice
+#: Game") are founder-EXCLUDED as two-word / next-step content
+#: (`BUCKET_REUSE_EXCLUDED`), leaving 10. Plus 6 founder-approved reviewed
+#: cards for `two_word_phrases`.
+EXPECTED_VOCAB = 10
 EXPECTED_SENTENCE = 6
 EXPECTED_BUILDING = 6
 EXPECTED_ADMITTED = (EXPECTED_VOCAB + EXPECTED_SENTENCE + EXPECTED_BUILDING

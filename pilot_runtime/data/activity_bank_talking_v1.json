@@ -1,5 +1,5 @@
 {
-  "artifact_digest": "1c0c3a8607f24cbc71b3fd9aff2bf1b114a4e6c82b86278bb63ed7f72da42f40",
+  "artifact_digest": "cab7b576ab7eeb7b6279e6eb7455e0f509b55d82948ffb613b222daf2578b243",
   "artifact_schema_version": "pilot-activity-bank-v1",
   "domain_key": "talking_and_communicating",
   "family_bucket_resolution": {
@@ -10,12 +10,12 @@
   "population": {
     "by_family": {
       "book_object_naming": 6,
-      "expressive_vocabulary_growth": 12,
+      "expressive_vocabulary_growth": 10,
       "sentence_building": 6,
       "two_word_phrases": 6
     },
     "rejected": 1,
-    "templates": 30
+    "templates": 28
   },
   "provenance": {
     "activity_engine_relpath": "genex_core/activity_engine.py",
@@ -26,6 +26,16 @@
     ],
     "bucket_reuse_approved": {
       "expressive_vocabulary_growth": "expressive_word"
+    },
+    "bucket_reuse_excluded": {
+      "atpl1:13a4fd9b1e557d877381cc41fed5098c": {
+        "reason": "two-word / next-step activity: must not be reused in the single-word pool",
+        "title": "Paint Choice Words"
+      },
+      "atpl1:5e054d694dcf6b0e700951eb4c2ebe8d": {
+        "reason": "two-word / next-step activity: must not be reused in the single-word pool",
+        "title": "Two-Word Choice Game"
+      }
     },
     "forbidden_source_tier": "generic_fallback",
     "llm_used": false,
@@ -54,6 +64,20 @@
     "expressive_vocabulary_growth",
     "two_word_phrases"
   ],
+  "retired_templates": {
+    "atpl1:13a4fd9b1e557d877381cc41fed5098c": {
+      "activity_family_ref": "expressive_vocabulary_growth",
+      "reason": "two-word / next-step activity: must not be reused in the single-word pool",
+      "theme": "colour choice carrier phrase",
+      "title": "Paint Choice Words"
+    },
+    "atpl1:5e054d694dcf6b0e700951eb4c2ebe8d": {
+      "activity_family_ref": "expressive_vocabulary_growth",
+      "reason": "two-word / next-step activity: must not be reused in the single-word pool",
+      "theme": "two-word carrier phrase",
+      "title": "Two-Word Choice Game"
+    }
+  },
   "served_families": [
     "book_object_naming",
     "expressive_vocabulary_growth",
@@ -131,20 +155,6 @@
       "title": "All Done and Stop",
       "what_to_avoid": "Never ignore a clear 'stop,' 'no,' or 'all done' merely to get a longer phrase."
     },
-    "atpl1:13a4fd9b1e557d877381cc41fed5098c": {
-      "activity_family_ref": "expressive_vocabulary_growth",
-      "group_play_line": "Two children take turns choosing a colour and painting one mark each.",
-      "instructions": "Put 2–3 colour jars in front of your child. Model choosing: 'red paint!' and dip a finger. Hold the jars slightly back and wait. When your child reaches, model: 'blue paint!' and let them choose. Do 4–5 colour choices, celebrating each two-word attempt.",
-      "make_easier": "Name the colour first and wait for any response before giving access.",
-      "make_harder": "Put the paint jars out of reach — your child must request before painting.",
-      "materials": "2–3 small jars of finger paint or paint chips, a piece of paper",
-      "source_pool_ref": "_BUCKET_VARIANTS[expressive_word]",
-      "source_tier": "bucket_curated",
-      "success_criteria": "Your child uses a colour word plus 'paint' or 'want' in any order.",
-      "theme": "colour choice carrier phrase",
-      "title": "Paint Choice Words",
-      "what_to_avoid": "Avoid correcting colour names mid-activity — any two-word attempt is a win."
-    },
     "atpl1:166c4e5492dab00d41b9fb4d5162202b": {
       "activity_family_ref": "two_word_phrases",
       "group_play_line": "Let two people choose different items and model a short request for each choice.",
@@ -214,20 +224,6 @@
       "theme": "two-word carrier phrase",
       "title": "More Please Routine",
       "what_to_avoid": "Avoid giving more before any communication attempt — the wait is what builds the habit."
-    },
-    "atpl1:5e054d694dcf6b0e700951eb4c2ebe8d": {
-      "activity_family_ref": "expressive_vocabulary_growth",
-      "group_play_line": "Two children each request one item — take turns being the one who holds the tray.",
-      "instructions": "Put 2–3 objects on a tray between you and your child. Hold one up and say 'want cracker?' then wait. If your child reaches or sounds, model the two words: 'want cracker!' Give it over immediately. Repeat with other objects, modelling 'want ball,' 'open box.' Do 4–5 turns.",
-      "make_easier": "Accept one word plus a reach — say the two-word phrase yourself and give the item.",
-      "make_harder": "Wait for a two-word phrase before handing over the item.",
-      "materials": "2–3 small familiar objects (cracker, ball, box) on a tray",
-      "source_pool_ref": "_BUCKET_VARIANTS[expressive_word]",
-      "source_tier": "bucket_curated",
-      "success_criteria": "Your child uses any two-word combination or approximation to request an item.",
-      "theme": "two-word carrier phrase",
-      "title": "Two-Word Choice Game",
-      "what_to_avoid": "Avoid asking 'say want cracker' — model the phrase and wait."
     },
     "atpl1:5f44b9eba107589ca26c6610f2c6cb05": {
       "activity_family_ref": "two_word_phrases",

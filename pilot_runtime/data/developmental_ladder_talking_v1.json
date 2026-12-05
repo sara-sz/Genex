@@ -4,7 +4,7 @@
     "two_word_phrases"
   ],
   "anchor_rung_ref": "rung1:feb590cf2788978b383c11062ce67c1b",
-  "artifact_digest": "67ba95ebce0f27e644e4511cc9342e96b739052a1120187ec9836879aab521b2",
+  "artifact_digest": "1b3ea44891593dcf37e5b1ee101f200b671f6b9365c7c3a888229ca2972a7ec6",
   "artifact_schema_version": "pilot-developmental-ladder-v1",
   "baseline_question_node_refs": [
     "node1:cb508e3ea7253ee6f3e59e092fcb54f0",
@@ -68,10 +68,8 @@
       "node_type": "bridge",
       "pool_family_ref": "expressive_vocabulary_growth",
       "pool_template_ids": [
-        "atpl1:13a4fd9b1e557d877381cc41fed5098c",
         "atpl1:2a9316b59bfcfef283cfeeb26a2034f6",
         "atpl1:3b00aee6c8a322cddda1ec55543158a2",
-        "atpl1:5e054d694dcf6b0e700951eb4c2ebe8d",
         "atpl1:7e97ac6a60c3623f7a609c1c2b7e1995",
         "atpl1:80d40c4226b091fc36ba73aeb061651e",
         "atpl1:987acefca5dcf8001c218aba7a951022",
@@ -94,10 +92,8 @@
       "node_type": "bridge",
       "pool_family_ref": "expressive_vocabulary_growth",
       "pool_template_ids": [
-        "atpl1:13a4fd9b1e557d877381cc41fed5098c",
         "atpl1:2a9316b59bfcfef283cfeeb26a2034f6",
         "atpl1:3b00aee6c8a322cddda1ec55543158a2",
-        "atpl1:5e054d694dcf6b0e700951eb4c2ebe8d",
         "atpl1:7e97ac6a60c3623f7a609c1c2b7e1995",
         "atpl1:80d40c4226b091fc36ba73aeb061651e",
         "atpl1:987acefca5dcf8001c218aba7a951022",
@@ -154,7 +150,7 @@
     }
   ],
   "provenance": {
-    "activity_bank_digest": "1c0c3a8607f24cbc71b3fd9aff2bf1b114a4e6c82b86278bb63ed7f72da42f40",
+    "activity_bank_digest": "cab7b576ab7eeb7b6279e6eb7455e0f509b55d82948ffb613b222daf2578b243",
     "bridge_workbook_relpath": "data/parent_2_4/cdc_milestones_parent_2_4_candidate.xlsx",
     "bridge_workbook_sha256": "a16ce10fe9c932bc7ca6e3275748541b3c8a1e15a0d8a2702b0560a56ddc5fd6",
     "llm_used": false,

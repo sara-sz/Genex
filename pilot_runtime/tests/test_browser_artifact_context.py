@@ -359,7 +359,7 @@ def test_the_staged_bank_serves_the_pair_and_refuses_an_unserved_family(staged):
         "                                      for t in pair}),\n"
         "                  'unserved_family': gap}))\n"))
     result = json.loads(out.strip())
-    assert result["pair_count"] == 18
+    assert result["pair_count"] == 16   # 10 vocabulary + 6 two-word
     assert result["families"] == ["expressive_vocabulary_growth",
                                   "two_word_phrases"]
     assert result["unserved_family"].startswith("REFUSED")

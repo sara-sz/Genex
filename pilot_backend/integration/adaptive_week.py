@@ -26,7 +26,7 @@ an unreviewed clinical judgement.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Mapping, Sequence, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ..domain.activity_template import ADMITTED_SOURCE_TIERS, ActivityTemplate
 from ..domain.adaptation_decision import AdaptationBranch
@@ -73,20 +73,34 @@ class WeekSelection:
 
 def select_week_templates(*, decisions: Sequence, previous_template_ids:
                           Iterable[str], pool: Sequence[ActivityTemplate],
-                          slots: int) -> WeekSelection:
-    """Choose Week N+1's reviewed templates. Deterministic, pure, fail closed."""
+                          slots: int,
+                          retired_themes: Optional[Mapping[str, str]] = None
+                          ) -> WeekSelection:
+    """Choose Week N+1's reviewed templates. Deterministic, pure, fail closed.
+
+    `retired_themes` (`{template_id: theme}`) lets a week released BEFORE a
+    template was retired still be interpreted: such an id is known history,
+    its recorded theme feeds the change-theme rule, and it is NEVER carried,
+    reused or selected — only the live `pool` supplies a new week. An id that
+    is neither in the pool nor retired is still refused (unknown content).
+    """
     if slots <= 0:
         raise AdaptiveSelectionRefused("the week has no capacity to fill")
     by_id: Mapping[str, ActivityTemplate] = {
         t.activity_template_id: t for t in pool}
+    retired = {ref: theme for ref, theme in (retired_themes or {}).items()
+               if ref not in by_id}
     previous = sorted(set(previous_template_ids))
-    missing = [ref for ref in previous if ref not in by_id]
+    missing = [ref for ref in previous if ref not in by_id and ref not in retired]
     if missing:
-        # Last week's content is no longer in the reviewed pool for these
-        # families. Refused: the theme rule cannot be evaluated against content
+        # Last week's content is neither in the reviewed pool nor recorded as
+        # retired. Refused: the theme rule cannot be evaluated against content
         # we cannot see, and carrying it would schedule withdrawn content.
         raise AdaptiveSelectionRefused(
             "last week's reviewed content is not in the current pool")
+
+    def theme_of(ref: str) -> str:
+        return by_id[ref].theme if ref in by_id else retired[ref]
 
     branch_by_ref: Dict[str, AdaptationBranch] = {
         d.activity_identity_ref: d.branch for d in decisions}
@@ -99,11 +113,12 @@ def select_week_templates(*, decisions: Sequence, previous_template_ids:
 
     change_theme = sorted(r for r, b in branch_by_ref.items()
                           if b is AdaptationBranch.CHANGE_THEME)
-    excluded = sorted({_theme_key(by_id[r].theme) for r in previous}) \
+    excluded = sorted({_theme_key(theme_of(r)) for r in previous}) \
         if change_theme else []
 
+    # Only LIVE content is ever carried or reused; a retired id never is.
     carried = sorted(r for r, b in branch_by_ref.items()
-                     if b is AdaptationBranch.NO_CHANGE)[:slots]
+                     if b is AdaptationBranch.NO_CHANGE and r in by_id)[:slots]
     chosen: List[str] = list(carried)
 
     fresh_pool = [t.activity_template_id for t in
@@ -121,7 +136,7 @@ def select_week_templates(*, decisions: Sequence, previous_template_ids:
     reused: List[str] = []
     if len(chosen) < slots:
         reusable = sorted(r for r, b in branch_by_ref.items()
-                          if b is AdaptationBranch.MAINTAIN_VARY)
+                          if b is AdaptationBranch.MAINTAIN_VARY and r in by_id)
         reused = reusable[:slots - len(chosen)]
         chosen.extend(reused)
 

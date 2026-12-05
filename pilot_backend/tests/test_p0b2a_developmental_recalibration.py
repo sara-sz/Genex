@@ -230,7 +230,7 @@ def test_the_ladder_is_the_approved_five_nodes_with_one_automatic_pair():
     assert not LADDER.nodes[0].has_reviewed_pool, "the lower endpoint has 0 cards"
     assert [n.pool_family_ref for n in LADDER.nodes[1:]] == [
         "expressive_vocabulary_growth"] * 2 + ["two_word_phrases"] * 2
-    assert len(pool("step_2")) == 12 and len(pool("step_4")) == 6
+    assert len(pool("step_2")) == 10 and len(pool("step_4")) == 6
     pairs = sorted((LADDER.index_of(a), LADDER.index_of(b))
                    for a, b in LADDER.transitions)
     assert pairs == [(2, 3), (3, 2)], "ONLY Bridge 2 <-> Bridge 3"

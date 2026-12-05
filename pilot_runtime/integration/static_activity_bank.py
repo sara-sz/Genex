@@ -150,6 +150,23 @@ class StaticActivityBank:
             self._by_family.setdefault(
                 template.activity_family_ref, []).append(template_id)
 
+        # Retired templates: historical metadata only (never served). Absent
+        # in older artifacts, which retire nothing.
+        retired = body.get("retired_templates") or {}
+        if not isinstance(retired, dict):
+            raise StaticActivityBankError(
+                "the activity bank artifact's retired templates are malformed")
+        self._retired_themes: Dict[str, str] = {}
+        for template_id, entry in retired.items():
+            theme = entry.get("theme") if isinstance(entry, dict) else None
+            if template_id in self._templates:
+                raise StaticActivityBankError(
+                    "a template is both served and retired")
+            if not isinstance(theme, str) or not theme.strip():
+                raise StaticActivityBankError(
+                    "a retired template has no recorded theme")
+            self._retired_themes[str(template_id)] = theme
+
         self._required = tuple(body.get("required_families") or ())
         self._unserved = tuple(body.get("unserved_required_families") or ())
         self._release_ready = bool(body.get("release_ready"))
@@ -157,6 +174,13 @@ class StaticActivityBank:
         self._provenance = dict(body.get("provenance") or {})
 
     # -- integrity ---------------------------------------------------------
+
+    def retired_template_themes(self) -> Dict[str, str]:
+        """`{template_id: theme}` of templates retired from future selection.
+
+        HISTORICAL METADATA ONLY, so a week released before a template was
+        retired can still be interpreted. These ids are never in any pool."""
+        return dict(self._retired_themes)
 
     @staticmethod
     def _digest(body: Dict[str, Any]) -> str:

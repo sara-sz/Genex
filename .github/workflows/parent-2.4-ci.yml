@@ -943,7 +943,7 @@ jobs:
           assert committed["release_ready"] is True
           assert committed["population"]["by_family"] == {
               "book_object_naming": 6,
-              "expressive_vocabulary_growth": 12,
+              "expressive_vocabulary_growth": 10,
               "sentence_building": 6,
               "two_word_phrases": 6}, committed["population"]
           # The six sentence cards must come from the REVIEWED FILE, never
@@ -968,7 +968,7 @@ jobs:
           assert committed["provenance"]["reviewed_card_files"] == \
               expected_reviewed, committed["provenance"]
           print("release gate OPEN: both REQUIRED families served "
-                "(12 vocabulary + 6 reviewed two-word); sentence_building "
+                "(10 vocabulary + 6 reviewed two-word); sentence_building "
                 "served but not required")
           PY
 
@@ -1043,6 +1043,14 @@ jobs:
           else
             echo "0.6A-1 not present on this branch — nothing to run"
           fi
+
+      - name: Pre-Pilot Week 1 content — retired-template compatibility
+        # Two next-step cards leave the single-word pool; a week released
+        # before that still progresses (retired theme = history only).
+        working-directory: .
+        env:
+          PYTHONPATH: genex-parent
+        run: python -m pytest pilot_runtime/tests/test_week1_vocabulary_exclusion.py -q
 
       - name: Track 2 — clinical-review LEDGER GATE
         # LOAD-BEARING, and it guards a property no other gate does.
