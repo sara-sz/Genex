@@ -2489,6 +2489,20 @@ class PilotWSGIApplication:
         work = self._clinician_work_service(rtm)
         attest_fields = ["minutes", "categories", "clinical_outcome",
                          "included_in_other_billed_service", "attested"]
+        # `read_json_body` treats a FALSY value as missing, so a boolean
+        # answer of `false` ("not included in another billed service" — the
+        # common case) would be refused. Booleans are required by PRESENCE;
+        # the service validates their type (and that `attested` is True).
+        booleans = ("included_in_other_billed_service", "attested")
+
+        def read(allowed, required):
+            body = read_json_body(
+                environ, allowed=allowed,
+                required=[f for f in required if f not in booleans])
+            absent = [f for f in booleans if f in required and f not in body]
+            if absent:
+                raise BodyError(f"missing required fields: {absent}")
+            return body
 
         def entry_payload(entry, attestation):
             return {"time_entry_id": entry.time_entry_id,
@@ -2525,8 +2539,7 @@ class PilotWSGIApplication:
             return {"suggestion": {"suggestion_id": decided.suggestion_id,
                                    "status": decided.kind.value}}
         if route == RTM_SUGGESTION_CONFIRM_ROUTE:
-            body = read_json_body(environ, allowed=attest_fields,
-                                  required=attest_fields)
+            body = read(attest_fields, attest_fields)
             entry, att = work.confirm(
                 principal, resource, minutes=body.get("minutes"),
                 categories=list(body.get("categories") or []),
@@ -2536,8 +2549,7 @@ class PilotWSGIApplication:
                 attested=body.get("attested"), request_id=request_id)
             return {"work": entry_payload(entry, att)}
         if route == CHILD_RTM_WORK_ROUTE:
-            body = read_json_body(environ, allowed=attest_fields + ["local_date"],
-                                  required=attest_fields)
+            body = read(attest_fields + ["local_date"], attest_fields)
             entry, att = work.log_work(
                 principal, resource, minutes=body.get("minutes"),
                 categories=list(body.get("categories") or []),
@@ -2552,8 +2564,7 @@ class PilotWSGIApplication:
             fields = ["interaction_type", "minutes", "local_date", "local_time",
                       "clinical_outcome", "included_in_other_billed_service",
                       "attested"]
-            body = read_json_body(environ, allowed=fields + [
-                "participant", "categories"], required=fields)
+            body = read(fields + ["participant", "categories"], fields)
             entry, att = work.log_interaction(
                 principal, resource, modality=str(body.get("interaction_type")),
                 minutes=body.get("minutes"),
@@ -2567,8 +2578,7 @@ class PilotWSGIApplication:
                 categories=list(body.get("categories") or []),
                 request_id=request_id)
             return {"work": entry_payload(entry, att)}
-        body = read_json_body(environ, allowed=attest_fields + ["reason"],
-                              required=attest_fields + ["reason"])
+        body = read(attest_fields + ["reason"], attest_fields + ["reason"])
         entry, att = work.correct(
             principal, resource, minutes=body.get("minutes"),
             categories=list(body.get("categories") or []),

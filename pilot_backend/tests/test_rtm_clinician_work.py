@@ -558,3 +558,60 @@ def test_a_decision_made_by_another_clinician_is_not_this_clinicians_work(
     with pytest.raises(ClinicianWorkRefused):
         r.work.detect(r.provider, CHILD, "review_resolution", ref=item.movement_id)
     assert _rows(r, "pilot_clinician_work_suggestions") == []
+
+
+# ===========================================================================
+# Production wiring: EVERY clinician-work write over the real WSGI routes
+# ===========================================================================
+
+
+def test_every_clinician_work_write_works_over_http(monkeypatch):
+    r = _world(monkeypatch)
+    _observe_some(r)
+    base = f"/pilot/children/{CHILD}"
+    s, b = r.http("POST", f"{base}/rtm-work-detections", body={
+        "trigger": "active_review", "active_seconds": 194,
+        "reviewed_areas": ["adherence"]})
+    assert s == 200, b
+    sid = b["suggestion"]["suggestion_id"]
+    s, b = r.http("POST", f"/pilot/rtm-work-suggestions/{sid}/confirm", body={
+        "minutes": 4, "categories": ["reviewed_adherence"], **ATTEST})
+    assert s == 200, b
+    s, b = r.http("POST", f"{base}/rtm-work-detections", body={
+        "trigger": "active_review", "active_seconds": 120,
+        "reviewed_areas": ["adherence"]})
+    s, b = r.http("POST", f"/pilot/rtm-work-suggestions/"
+                  f"{b['suggestion']['suggestion_id']}/discard", body={})
+    assert s == 200 and b["suggestion"]["status"] == "discarded", b
+    s, b = r.http("POST", f"{base}/rtm-work", body={
+        "minutes": 10, "categories": ["rtm_documentation"], **ATTEST})
+    assert s == 200, b
+    tent = b["work"]["time_entry_id"]
+    s, b = r.http("POST", f"/pilot/rtm-work/{tent}/correction", body={
+        "minutes": 6, "categories": ["rtm_documentation"], "reason": "fix",
+        **ATTEST})
+    assert s == 200 and b["work"]["supersedes_time_entry_id"] == tent, b
+    s, b = r.http("POST", f"{base}/rtm-caregiver-interactions", body={
+        "interaction_type": "phone", "minutes": 5, "local_date": W1,
+        "local_time": "09:00", **ATTEST})
+    assert s == 200, b
+    assert _minutes(r) == 4 + 6 + 5
+
+
+@pytest.mark.parametrize("change", [
+    {"included_in_other_billed_service": None}, {"attested": None},
+    {"attested": False}, {"included_in_other_billed_service": "no"},
+    {"attested": "true"}, {"extra": 1},
+], ids=["billed-absent", "attest-absent", "unattested", "billed-text",
+        "attest-text", "extra-field"])
+def test_an_incomplete_attestation_is_refused_over_http(monkeypatch, change):
+    r = _world(monkeypatch)
+    body = {"minutes": 4, "categories": ["rtm_documentation"], **ATTEST}
+    for key, value in change.items():
+        if value is None:
+            body.pop(key)
+        else:
+            body[key] = value
+    s, b = r.http("POST", f"/pilot/children/{CHILD}/rtm-work", body=body)
+    assert (s, b) == (403, {"error": "not permitted"})
+    assert _rows(r, "pilot_time_entries") == []
