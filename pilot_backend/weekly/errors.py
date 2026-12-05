@@ -33,6 +33,20 @@ class WeeklyValidationError(Exception):
     PHI_SAFE_MESSAGE = True
 
 
+class PracticeDateRejected(WeeklyValidationError):
+    """A caregiver observation's practice date is not a day the practice can
+    have happened: after TODAY in the plan's timezone of record (or outside
+    the released week). Rejected explicitly — never clamped or rewritten —
+    because a future-dated rating could otherwise satisfy "two different
+    practice days" before the second day exists.
+
+    `HTTP_STATUS` lets the transport answer 422 with a constant body: this
+    validates the caller's OWN input and reveals nothing about anyone else.
+    """
+
+    HTTP_STATUS = 422
+
+
 class ReleasedPlanImmutable(WeeklyConflict):
     """An attempt to change a plan the family has already been given.
 

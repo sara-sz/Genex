@@ -66,6 +66,15 @@ from ..domain.developmental_ladder import (
     PlacementSource,
     ProposalBasis,
 )
+from ..domain.clinician_work import (
+    ClinicianWorkAttestation,
+    ClinicianWorkDisposition,
+    ClinicianWorkSuggestion,
+    WorkCategory,
+    WorkDispositionKind,
+    WorkSource,
+    WorkTrigger,
+)
 from ..domain.alignment import (
     ActivityGoalAlignment,
     AlignmentRole,
@@ -1026,6 +1035,28 @@ SPECS: Dict[type, Dict[str, Kind]] = {
         "evidence_event_ids": STR_TUPLE,
         "trigger_activity_refs": STR_TUPLE,
         "created_at": DT, "schema_version": STR,
+    },
+    ClinicianWorkSuggestion: {
+        "suggestion_id": STR, "child_id": STR, "provider_id": STR,
+        "period_id": STR, "local_date": STR, "timezone_of_record": STR,
+        "trigger": _EnumKind(WorkTrigger), "trigger_ref": STR,
+        "detected_active_seconds": OPT_INT, "suggested_minutes": OPT_INT,
+        "suggested_categories": _EnumTuple(WorkCategory),
+        "reviewed_areas": STR_TUPLE, "rule_version": STR,
+        "created_at": DT, "schema_version": STR,
+    },
+    ClinicianWorkDisposition: {
+        "disposition_id": STR, "suggestion_id": STR, "child_id": STR,
+        "provider_id": STR, "kind": _EnumKind(WorkDispositionKind),
+        "time_entry_id": STR, "decided_at": DT, "schema_version": STR,
+    },
+    ClinicianWorkAttestation: {
+        "attestation_id": STR, "time_entry_id": STR, "period_id": STR,
+        "child_id": STR, "provider_id": STR, "source": _EnumKind(WorkSource),
+        "categories": _EnumTuple(WorkCategory), "clinical_outcome": STR,
+        "included_in_other_billed_service": BOOL, "attested": BOOL,
+        "suggestion_id": STR, "interaction_id": STR,
+        "attested_at": DT, "schema_version": STR,
     },
     DevelopmentalClosingEvaluation: {
         "evaluation_id": STR, "child_id": STR, "focus_plan_id": STR,

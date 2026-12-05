@@ -138,6 +138,23 @@ class _AdvancingClock:
         return self._t.replace(microsecond=0) + timedelta(seconds=self._tick)
 
 
+def _report_after_practice(stack):
+    """Practice-date rule: a caregiver reports a practice AFTER it happened.
+    The fixture's clock starts on Oct 1, so before each observation it moves
+    forward (never back) to that practice day's evening in the plan zone."""
+    from zoneinfo import ZoneInfo as _Zone
+    real = stack.weekly.record_observation
+
+    def record(*args, local_date, **kwargs):
+        evening = datetime.fromisoformat(local_date + "T20:00:00").replace(
+            tzinfo=_Zone(ZONE)).astimezone(timezone.utc)
+        if stack.clock._t < evening:
+            stack.clock._t = evening
+        return real(*args, local_date=local_date, **kwargs)
+
+    stack.weekly.record_observation = record
+
+
 class Stack:
     def __init__(self):
         self.store = FakeDocumentStore()
@@ -153,6 +170,7 @@ class Stack:
             repos=self.repos, recorder=self.recorder, now=self.clock)
         self.weekly = WeeklyService(
             repos=self.repos, recorder=self.recorder, now=self.clock)
+        _report_after_practice(self)
 
     def principal(self, subject):
         return resolve_principal(VerifiedToken(subject=subject), self.repos)

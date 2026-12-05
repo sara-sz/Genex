@@ -1275,6 +1275,11 @@ def test_audit_metadata_allowlist_is_narrow_and_operational():
             # Renewal Slice 1 closing evaluation: an opaque dcev_ id and the
             # movement rule's closed outcome / reason codes.
             "closing_evaluation_id", "evaluation_outcome", "evaluation_reason",
+            # RTM clinician work Slice 1: an opaque cwsg_ id, two closed enums
+            # and a COUNT of categories — never the category names chosen and
+            # never the clinician's outcome text.
+            "suggestion_id", "work_trigger", "work_source",
+            "work_category_count",
         }, key
     # P0-B2a: the caregiver's answers and the bridge wording never enter audit.
     for clinical_p0b2a in ("answers", "bridge_answers", "wording",
@@ -1284,6 +1289,10 @@ def test_audit_metadata_allowlist_is_narrow_and_operational():
     for evidence in ("evidence_event_ids", "activity_title",
                      "note", "caregiver_note", "wording"):
         assert evidence not in ALLOWED_METADATA_KEYS, evidence
+    # RTM clinician work: the attested narrative and category names stay out.
+    for clinical_work in ("clinical_outcome", "categories", "work_categories",
+                          "detected_active_seconds", "activity_description"):
+        assert clinical_work not in ALLOWED_METADATA_KEYS, clinical_work
     assert "external_id" not in ALLOWED_METADATA_KEYS
     # The raw auth subject must never become an allowlisted key. The
     # fingerprint exists precisely so there is no reason to add one, and a

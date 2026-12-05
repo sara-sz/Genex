@@ -135,6 +135,12 @@ COLLECTIONS: Mapping[str, str] = {
     # final released week's feedback for the successor's PROPOSAL only.
     "developmental_closing_evaluation":
         "pilot_developmental_closing_evaluations",
+    # RTM clinician work, Slice 1. Genex's draft suggestions (immutable
+    # provenance), the clinician's decision on each, and the attested facts of
+    # each documented time entry. Sidecars around the RTM documentation model.
+    "clinician_work_suggestion": "pilot_clinician_work_suggestions",
+    "clinician_work_disposition": "pilot_clinician_work_dispositions",
+    "clinician_work_attestation": "pilot_clinician_work_attestations",
     # 0.4F RTM evidence. An episode and a period are separate collections
     # because they have separate lifetimes: a month ending must not be able
     # to reach an episode row at all.

@@ -180,6 +180,13 @@ class AuditAction(str, Enum):
     # the SAME transaction as the immutable evaluation, under a derived id.
     DEVELOPMENTAL_CLOSING_EVALUATED = "developmental_closing_evaluated"
 
+    # RTM clinician work, Slice 1. Genex drafted a suggestion; the clinician
+    # attested documented work (manual, from a suggestion, or a caregiver
+    # interaction); the clinician discarded a suggestion.
+    CLINICIAN_WORK_SUGGESTED = "clinician_work_suggested"
+    CLINICIAN_WORK_ATTESTED = "clinician_work_attested"
+    CLINICIAN_WORK_DISCARDED = "clinician_work_discarded"
+
 
 class AuditResult(str, Enum):
     SUCCESS = "success"
@@ -354,6 +361,12 @@ ALLOWED_METADATA_KEYS = frozenset({
     "closing_evaluation_id",  # opaque dcev_ id
     "evaluation_outcome",     # moved | no_move | requires_clinician_review
     "evaluation_reason",      # the movement rule's closed reason code
+    # RTM clinician work, Slice 1. Opaque ids, closed enums, small integers.
+    # Never the clinical outcome, never a category NAME list (a count only).
+    "suggestion_id",          # opaque cwsg_ id
+    "work_trigger",           # active_review | review_resolution | renewal_decision
+    "work_source",            # manual | genex_suggested | caregiver_interaction
+    "work_category_count",    # 1..8
 })
 
 _MAX_METADATA_VALUE_LENGTH = 64

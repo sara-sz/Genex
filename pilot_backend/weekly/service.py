@@ -105,6 +105,7 @@ from .allocator import (
     suppressed_identities,
 )
 from .errors import (
+    PracticeDateRejected,
     InProgressCapacityMismatch,
     InProgressStateMismatch,
     OutsideClinicalPeriod,
@@ -722,14 +723,21 @@ class WeeklyService:
         self._require_caregiver(principal, "recording an observation")
 
         if not cycle.covers(local_date):
-            raise WeeklyValidationError(
+            raise PracticeDateRejected(
                 "local date is outside the cycle it is recorded against")
+        plan = self._load_plan(cycle.owning_focus_plan_id)
+        # Practice cannot have happened in the future. "Today" is the PLAN's
+        # local date (the same zone attribution uses), so an evening practice
+        # in Los Angeles is still that evening's date. Corrections pass
+        # through here too and obey the same rule.
+        from ..domain.clinical_period import local_date_in  # noqa: WPS433
+        if local_date > local_date_in(plan.timezone_of_record, self._stamp()):
+            raise PracticeDateRejected("the practice date is in the future")
         self._require_instance_in_cycle(cycle, activity_instance_ref)
         if supersedes_source_feedback_id.strip():
             self._require_supersedable(cycle, activity_instance_ref,
                                        supersedes_source_feedback_id)
 
-        plan = self._load_plan(cycle.owning_focus_plan_id)
         event = ObservationEvent.record(
             cycle.child_id, cycle_id, activity_instance_ref,
             local_date=local_date,

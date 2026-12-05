@@ -1456,6 +1456,77 @@ class FirestoreDevelopmentalClosingEvaluationRepository(_BaseRepo):
         return self._query("child_id", child_id)
 
 
+class FirestoreClinicianWorkSuggestionRepository(_BaseRepo):
+    """RTM clinician work. Create-only: the raw provenance never changes."""
+
+    record_type = "clinician_work_suggestion"
+
+    @property
+    def model(self):
+        from ..domain.clinician_work import ClinicianWorkSuggestion
+        return ClinicianWorkSuggestion
+
+    def create(self, suggestion):
+        return self._create(suggestion.suggestion_id, suggestion)
+
+    def find(self, suggestion_id: str):
+        try:
+            return self._get(suggestion_id)
+        except RecordNotFound:
+            return None
+
+    def list_for_child(self, child_id: str):
+        return self._query("child_id", child_id)
+
+
+class FirestoreClinicianWorkDispositionRepository(_BaseRepo):
+    """ONE decision per suggestion (derived id). Create-only."""
+
+    record_type = "clinician_work_disposition"
+
+    @property
+    def model(self):
+        from ..domain.clinician_work import ClinicianWorkDisposition
+        return ClinicianWorkDisposition
+
+    def create(self, disposition):
+        return self._create(disposition.disposition_id, disposition)
+
+    def find_for_suggestion(self, suggestion_id: str):
+        from ..domain.clinician_work import disposition_id
+        try:
+            return self._get(disposition_id(suggestion_id))
+        except RecordNotFound:
+            return None
+
+    def list_for_child(self, child_id: str):
+        return self._query("child_id", child_id)
+
+
+class FirestoreClinicianWorkAttestationRepository(_BaseRepo):
+    """ONE attestation per documented time entry (derived id). Create-only."""
+
+    record_type = "clinician_work_attestation"
+
+    @property
+    def model(self):
+        from ..domain.clinician_work import ClinicianWorkAttestation
+        return ClinicianWorkAttestation
+
+    def create(self, attestation):
+        return self._create(attestation.attestation_id, attestation)
+
+    def find_for_time_entry(self, time_entry_id: str):
+        from ..domain.clinician_work import attestation_id
+        try:
+            return self._get(attestation_id(time_entry_id))
+        except RecordNotFound:
+            return None
+
+    def list_for_child(self, child_id: str):
+        return self._query("child_id", child_id)
+
+
 class _PeriodScopedRepo(_BaseRepo):
     """Records belonging to exactly one monitoring period."""
 
@@ -1735,6 +1806,12 @@ class FirestoreRepositories:
             FirestoreDevelopmentalReviewResolutionRepository(store)
         self.developmental_closing_evaluations = \
             FirestoreDevelopmentalClosingEvaluationRepository(store)
+        self.clinician_work_suggestions = \
+            FirestoreClinicianWorkSuggestionRepository(store)
+        self.clinician_work_dispositions = \
+            FirestoreClinicianWorkDispositionRepository(store)
+        self.clinician_work_attestations = \
+            FirestoreClinicianWorkAttestationRepository(store)
         self.rtm_episodes = FirestoreRTMEpisodeRepository(store)
         self.rtm_periods = FirestoreRTMPeriodRepository(store)
         self.rtm_technologies = FirestoreRTMTechnologyRepository(store)

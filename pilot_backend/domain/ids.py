@@ -87,6 +87,8 @@ RTM_TECHNOLOGY_PREFIX = "rtec"
 THERAPIST_REVIEW_PREFIX = "trev"
 CLINICAL_ACTION_PREFIX = "clac"
 TIME_ENTRY_PREFIX = "tent"
+#: RTM clinician work, Slice 1: a Genex-detected (draft) suggestion.
+CLINICIAN_WORK_SUGGESTION_PREFIX = "cwsg"
 SYNCHRONOUS_INTERACTION_PREFIX = "sync"
 #: 0.4G derived artefacts. REGENERABLE: a fresh id per generation, so
 #: regenerating never overwrites the summary a clinician already read.
@@ -130,6 +132,7 @@ ALL_PREFIXES = (
     THERAPIST_REVIEW_PREFIX,
     CLINICAL_ACTION_PREFIX,
     TIME_ENTRY_PREFIX,
+    CLINICIAN_WORK_SUGGESTION_PREFIX,
     SYNCHRONOUS_INTERACTION_PREFIX,
     RTM_EVIDENCE_SUMMARY_PREFIX,
     CODING_ASSISTANCE_PREFIX,

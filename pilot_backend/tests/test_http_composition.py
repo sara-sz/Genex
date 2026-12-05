@@ -586,6 +586,13 @@ def test_route_table_and_apisurface_cannot_disagree():
         # Renewal Slice 1. Protected; provider-only in the service.
         "/pilot/children/{child_id}/plan-review": False,
         "/pilot/monthly-plans/{focus_plan_id}/closing-evaluation": False,
+        # RTM clinician work Slice 1. Protected; managing clinician only.
+        "/pilot/children/{child_id}/rtm-work-detections": False,
+        "/pilot/children/{child_id}/rtm-work": False,
+        "/pilot/children/{child_id}/rtm-caregiver-interactions": False,
+        "/pilot/rtm-work-suggestions/{suggestion_id}/confirm": False,
+        "/pilot/rtm-work-suggestions/{suggestion_id}/discard": False,
+        "/pilot/rtm-work/{time_entry_id}/correction": False,
     }
 
 

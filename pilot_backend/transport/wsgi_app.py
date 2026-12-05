@@ -229,6 +229,14 @@ DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE = (
 #: Renewal Slice 1. The provider's whole renewal workflow in one read, and the
 #: clinician's action that freezes the incumbent's end-of-plan judgement.
 CHILD_PLAN_REVIEW_ROUTE = "/pilot/children/{child_id}/plan-review"
+#: RTM clinician work, Slice 1 — managing-clinician only, every one.
+CHILD_RTM_WORK_DETECTIONS_ROUTE = "/pilot/children/{child_id}/rtm-work-detections"
+CHILD_RTM_WORK_ROUTE = "/pilot/children/{child_id}/rtm-work"
+CHILD_RTM_INTERACTIONS_ROUTE = (
+    "/pilot/children/{child_id}/rtm-caregiver-interactions")
+RTM_SUGGESTION_CONFIRM_ROUTE = "/pilot/rtm-work-suggestions/{suggestion_id}/confirm"
+RTM_SUGGESTION_DISCARD_ROUTE = "/pilot/rtm-work-suggestions/{suggestion_id}/discard"
+RTM_WORK_CORRECTION_ROUTE = "/pilot/rtm-work/{time_entry_id}/correction"
 PLAN_CLOSING_EVALUATION_ROUTE = (
     "/pilot/monthly-plans/{focus_plan_id}/closing-evaluation")
 
@@ -276,6 +284,12 @@ ROUTE_TABLE: Tuple[Tuple[str, str, bool], ...] = (
     ("POST", DEVELOPMENTAL_REVIEW_RESOLUTION_ROUTE, False),
     ("GET", CHILD_PLAN_REVIEW_ROUTE, False),
     ("POST", PLAN_CLOSING_EVALUATION_ROUTE, False),
+    ("POST", CHILD_RTM_WORK_DETECTIONS_ROUTE, False),
+    ("POST", CHILD_RTM_WORK_ROUTE, False),
+    ("POST", CHILD_RTM_INTERACTIONS_ROUTE, False),
+    ("POST", RTM_SUGGESTION_CONFIRM_ROUTE, False),
+    ("POST", RTM_SUGGESTION_DISCARD_ROUTE, False),
+    ("POST", RTM_WORK_CORRECTION_ROUTE, False),
 )
 
 _STATUS_TEXT = {
@@ -285,6 +299,7 @@ _STATUS_TEXT = {
     404: "404 Not Found",
     405: "405 Method Not Allowed",
     409: "409 Conflict",
+    422: "422 Unprocessable Content",
     500: "500 Internal Server Error",
 }
 
@@ -1094,6 +1109,16 @@ class PilotWSGIApplication:
                 ("children", "plan-review", CHILD_PLAN_REVIEW_ROUTE, ("GET",)),
                 ("monthly-plans", "closing-evaluation",
                  PLAN_CLOSING_EVALUATION_ROUTE, ("POST",)),
+                ("children", "rtm-work-detections",
+                 CHILD_RTM_WORK_DETECTIONS_ROUTE, ("POST",)),
+                ("children", "rtm-work", CHILD_RTM_WORK_ROUTE, ("POST",)),
+                ("children", "rtm-caregiver-interactions",
+                 CHILD_RTM_INTERACTIONS_ROUTE, ("POST",)),
+                ("rtm-work-suggestions", "confirm",
+                 RTM_SUGGESTION_CONFIRM_ROUTE, ("POST",)),
+                ("rtm-work-suggestions", "discard",
+                 RTM_SUGGESTION_DISCARD_ROUTE, ("POST",)),
+                ("rtm-work", "correction", RTM_WORK_CORRECTION_ROUTE, ("POST",)),
         ):
             resource = _match_resource_subroute(path, collection, tail)
             if resource is None:
@@ -1585,6 +1610,11 @@ class PilotWSGIApplication:
                 # An unexpected failure. Nothing about it reaches the client.
                 self._log(request_id, route, method, 500, None)
                 return 500, _ERROR_BODIES[500], route
+            if getattr(exc, "HTTP_STATUS", None) == 422:
+                # The caller's OWN input failed validation (a practice date
+                # that cannot be). A constant body; nothing about others.
+                self._log_principal(request_id, route, method, 422, principal)
+                return 422, {"error": "invalid practice date"}, route
             return self._refuse(route, method, request_id, principal)
 
         self._log_principal(request_id, route, method, HTTP_OK, principal)
@@ -1834,6 +1864,14 @@ class PilotWSGIApplication:
             # exposes no list-periods method and inventing one would be new
             # business logic — this is a projection of already-authorized
             # rows, not a new rule.
+            # The child's RTM view is MANAGING-CLINICIAN ONLY (privacy fix found
+            # by the full Pilot rehearsal). `list_episodes` admits any party
+            # with child access — caregivers included — so the clinician gate
+            # comes first: episode/period ids, the provider, the plan and
+            # documented clinician minutes never reach a family.
+            rtm._authorize(principal, resource)
+            rtm._require_managing_clinician(principal, resource,
+                                            "reading the RTM view")
             episodes = rtm.list_episodes(principal, resource)
             payload = []
             for episode in episodes:
@@ -1845,8 +1883,20 @@ class PilotWSGIApplication:
                     p.period_id: rtm.documented_minutes_for(principal,
                                                             p.period_id)
                     for p in periods}
+                # RTM clinician work, Slice 1: automatic monitoring (derived on
+                # read), attested work entries, pending drafts and POTENTIAL
+                # codes, per period. Clinician-only, like the rest of this view.
+                work = self._clinician_work_service(rtm)
+                entry["work"] = {p.period_id: work.period_view(p)
+                                 for p in periods}
                 payload.append(entry)
             return {"episodes": payload}
+
+        if route in (CHILD_RTM_WORK_DETECTIONS_ROUTE, CHILD_RTM_WORK_ROUTE,
+                     CHILD_RTM_INTERACTIONS_ROUTE, RTM_SUGGESTION_CONFIRM_ROUTE,
+                     RTM_SUGGESTION_DISCARD_ROUTE, RTM_WORK_CORRECTION_ROUTE):
+            return self._dispatch_clinician_work(environ, route, resource,
+                                                 principal, rtm, request_id)
 
         if route == PLAN_ALLOCATIONS_ROUTE:
             body = read_json_body(environ, allowed=[
@@ -2425,6 +2475,111 @@ class PilotWSGIApplication:
             repos=self._repos, goals=goals, plans=plans, weekly=weekly,
             activity_bank=self._activity_bank,
             ladder=self._developmental_ladder)
+
+    def _clinician_work_service(self, rtm):
+        from ..rtm.clinician_work import ClinicianWorkService
+        return ClinicianWorkService(repos=self._repos, rtm=rtm)
+
+    def _dispatch_clinician_work(self, environ, route, resource, principal,
+                                 rtm, request_id):
+        """RTM clinician work, Slice 1. Every body is an explicit allowlist;
+        the service refuses anyone but the child's managing clinician."""
+        from .body import BodyError, read_json_body
+
+        work = self._clinician_work_service(rtm)
+        attest_fields = ["minutes", "categories", "clinical_outcome",
+                         "included_in_other_billed_service", "attested"]
+
+        def entry_payload(entry, attestation):
+            return {"time_entry_id": entry.time_entry_id,
+                    "local_date": entry.local_date, "minutes": entry.minutes,
+                    "categories": [c.value for c in attestation.categories],
+                    "source": attestation.source.value}
+
+        if route == CHILD_RTM_WORK_DETECTIONS_ROUTE:
+            body = read_json_body(environ, allowed=[
+                "trigger", "active_seconds", "reviewed_areas", "ref"],
+                required=["trigger"])
+            areas = body.get("reviewed_areas") or []
+            if not isinstance(areas, list) or not all(
+                    isinstance(a, str) for a in areas):
+                raise BodyError("reviewed_areas must be a list of strings")
+            suggestion = work.detect(
+                principal, resource, str(body.get("trigger")),
+                active_seconds=body.get("active_seconds"),
+                reviewed_areas=areas, ref=str(body.get("ref") or ""),
+                request_id=request_id)
+            if suggestion is None:
+                return {"suggestion": None}
+            return {"suggestion": {
+                "suggestion_id": suggestion.suggestion_id,
+                "local_date": suggestion.local_date,
+                "trigger": suggestion.trigger.value,
+                "detected_active_seconds": suggestion.detected_active_seconds,
+                "suggested_minutes": suggestion.suggested_minutes,
+                "categories": [c.value for c in
+                               suggestion.suggested_categories]}}
+        if route == RTM_SUGGESTION_DISCARD_ROUTE:
+            read_json_body(environ, allowed=[], required=[])
+            decided = work.discard(principal, resource, request_id=request_id)
+            return {"suggestion": {"suggestion_id": decided.suggestion_id,
+                                   "status": decided.kind.value}}
+        if route == RTM_SUGGESTION_CONFIRM_ROUTE:
+            body = read_json_body(environ, allowed=attest_fields,
+                                  required=attest_fields)
+            entry, att = work.confirm(
+                principal, resource, minutes=body.get("minutes"),
+                categories=list(body.get("categories") or []),
+                clinical_outcome=str(body.get("clinical_outcome") or ""),
+                included_in_other_billed_service=body.get(
+                    "included_in_other_billed_service"),
+                attested=body.get("attested"), request_id=request_id)
+            return {"work": entry_payload(entry, att)}
+        if route == CHILD_RTM_WORK_ROUTE:
+            body = read_json_body(environ, allowed=attest_fields + ["local_date"],
+                                  required=attest_fields)
+            entry, att = work.log_work(
+                principal, resource, minutes=body.get("minutes"),
+                categories=list(body.get("categories") or []),
+                clinical_outcome=str(body.get("clinical_outcome") or ""),
+                included_in_other_billed_service=body.get(
+                    "included_in_other_billed_service"),
+                attested=body.get("attested"),
+                local_date=str(body.get("local_date") or ""),
+                request_id=request_id)
+            return {"work": entry_payload(entry, att)}
+        if route == CHILD_RTM_INTERACTIONS_ROUTE:
+            fields = ["interaction_type", "minutes", "local_date", "local_time",
+                      "clinical_outcome", "included_in_other_billed_service",
+                      "attested"]
+            body = read_json_body(environ, allowed=fields + [
+                "participant", "categories"], required=fields)
+            entry, att = work.log_interaction(
+                principal, resource, modality=str(body.get("interaction_type")),
+                minutes=body.get("minutes"),
+                local_date=str(body.get("local_date")),
+                local_time=str(body.get("local_time")),
+                clinical_outcome=str(body.get("clinical_outcome") or ""),
+                included_in_other_billed_service=body.get(
+                    "included_in_other_billed_service"),
+                attested=body.get("attested"),
+                participant=str(body.get("participant") or "caregiver"),
+                categories=list(body.get("categories") or []),
+                request_id=request_id)
+            return {"work": entry_payload(entry, att)}
+        body = read_json_body(environ, allowed=attest_fields + ["reason"],
+                              required=attest_fields + ["reason"])
+        entry, att = work.correct(
+            principal, resource, minutes=body.get("minutes"),
+            categories=list(body.get("categories") or []),
+            clinical_outcome=str(body.get("clinical_outcome") or ""),
+            included_in_other_billed_service=body.get(
+                "included_in_other_billed_service"),
+            attested=body.get("attested"), reason=str(body.get("reason") or ""),
+            request_id=request_id)
+        return {"work": {**entry_payload(entry, att),
+                         "supersedes_time_entry_id":
+                             entry.supersedes_time_entry_id}}
 
     def _recalibration_service(self, goals, plans, weekly):
         """P0-B2a over the request's frozen services."""

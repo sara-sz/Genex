@@ -63,6 +63,28 @@ class _AdvancingClock:
             tick = self._tick
         return self._start + timedelta(seconds=tick)
 
+    def advance_to(self, moment: datetime) -> None:
+        """Never backwards: the next reading is at least `moment`."""
+        with self._lock:
+            self._start = max(self._start,
+                              moment - timedelta(seconds=self._tick))
+
+
+def _report_after_practice(bundle, clock):
+    """Practice-date rule: a caregiver reports a practice AFTER it happened.
+    The clock starts on Oct 1, so before each observation it moves forward
+    (never back) to that practice day's evening in the plan zone."""
+    from zoneinfo import ZoneInfo
+
+    real = bundle.weekly.record_observation
+
+    def record(*args, local_date, **kwargs):
+        clock.advance_to(datetime.fromisoformat(local_date + "T20:00:00")
+                         .replace(tzinfo=ZoneInfo(ZONE)).astimezone(timezone.utc))
+        return real(*args, local_date=local_date, **kwargs)
+
+    bundle.weekly.record_observation = record
+
 
 @pytest.fixture()
 def wk(repos, topology, unique_suffix):
@@ -95,6 +117,7 @@ def wk(repos, topology, unique_suffix):
     bundle.caregiver_beta = principal(CAREGIVER_BETA_SUBJECT)
     bundle.provider_alpha = principal(PROVIDER_ALPHA_SUBJECT)
     bundle.child = topology.child_alpha.child_id
+    _report_after_practice(bundle, clock)
     return bundle
 
 
